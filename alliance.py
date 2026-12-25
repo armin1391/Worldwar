@@ -486,6 +486,15 @@ def ensure_challenges(alliance_id):
     daily_key,weekly_key=cycle_keys()
     conn=database.get_connection()
     try:
+        # حذف چهار الگوی قدیمی و تکراری تا فهرست جدید چالش‌ها یکدست باشد.
+        legacy_rows=conn.execute("""
+            SELECT id FROM alliance_challenges
+            WHERE alliance_id=? AND code IN ('daily_attacks','daily_victories','weekly_attacks','weekly_victories')
+        """,(alliance_id,)).fetchall()
+        for (legacy_id,) in legacy_rows:
+            conn.execute("DELETE FROM alliance_challenge_events WHERE challenge_id=?",(legacy_id,))
+            conn.execute("DELETE FROM alliance_challenge_participants WHERE challenge_id=?",(legacy_id,))
+            conn.execute("DELETE FROM alliance_challenges WHERE id=?",(legacy_id,))
         groups=(("daily",daily_key,daily_templates()),("weekly",weekly_key,weekly_templates()),("hourly",daily_key,hourly_templates()))
         for period,key,templates in groups:
             for code,title,description,event_type,target,xp_reward,money_reward,duration_seconds in templates:
