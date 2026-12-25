@@ -382,10 +382,13 @@ def get_attack_exclusions(attacker_id):
 
 
 def warehouse(alliance_id):
-    conn = database.get_connection()
+    conn=database.get_connection()
     try:
-        rows = conn.execute("SELECT item_id,quantity FROM alliance_warehouse WHERE alliance_id=? AND quantity>0 ORDER BY item_id",(alliance_id,)).fetchall()
-        return {r[0]:r[1] for r in rows}
+        rows=conn.execute("""
+            SELECT item_id,quantity FROM alliance_warehouse
+            WHERE alliance_id=? AND quantity>0 ORDER BY item_id
+        """,(alliance_id,)).fetchall()
+        return {r[0]:r[1] for r in rows if safe_shop_item(r[0])}
     finally:
         conn.close()
 
@@ -1419,44 +1422,43 @@ def payout_from_treasury(actor_id, target_id, amount, all_members=False):
     return True, {"name": alliance["name"], "amount": amount, "count": len(recipients), "total": total}
 
 
-def buy_alliance_cart(user_id,cart):
+def buy_alliance_item(user_id,item_id,quantity):
+    if quantity<=0 or quantity>100000:
+        return False,"تعداد واردشده معتبر نیست."
     alliance=get_user_alliance(user_id)
     if not alliance or alliance["role"] not in ("leader","deputy"):
         return False,"فقط مالک یا نایب‌سالار می‌تواند از خزانه خرید کند."
-    normalized=[]; total_cost=0; total_quantity=0
-    for item_id,entry in (cart or {}).items():
-        item=shop.find_item(item_id)
-        try:
-            quantity=int(entry.get("quantity",0)); price=int(item["price"]) if item else 0
-        except (TypeError,ValueError,KeyError):
-            return False,"اطلاعات سبد خرید معتبر نیست."
-        if not item or quantity<=0 or quantity>100000 or price<=0:
-            return False,"یکی از موارد سبد خرید معتبر نیست."
-        cost=price*quantity; total_cost+=cost; total_quantity+=quantity
-        normalized.append((item_id,quantity,cost,item.get("name",item_id)))
-    if not normalized or total_cost<=0: return False,"سبد خرید خالی است."
+    item=safe_shop_item(item_id)
+    if not item:
+        return False,"این کالا در فروشگاه اقتصادی اتحاد موجود نیست."
+    cost=int(item["price"])*int(quantity)
+    if cost<=0:
+        return False,"قیمت کالا معتبر نیست."
     conn=database.get_connection()
     try:
         conn.execute("BEGIN IMMEDIATE")
         row=conn.execute("SELECT treasury FROM alliances WHERE id=? AND status='active'",(alliance["id"],)).fetchone()
-        if not row or int(row[0])<total_cost:
-            conn.rollback(); return False,f"موجودی خزانه کافی نیست.\nهزینه: {money(total_cost)}\nخزانه: {money(row[0] if row else 0)}"
-        changed=conn.execute("UPDATE alliances SET treasury=treasury-? WHERE id=? AND treasury>=?",(total_cost,alliance["id"],total_cost))
-        if changed.rowcount!=1: conn.rollback(); return False,"خرید انجام نشد."
-        for item_id,quantity,cost,name in normalized:
-            conn.execute("""
-                INSERT INTO alliance_warehouse(alliance_id,item_id,quantity) VALUES(?,?,?)
-                ON CONFLICT(alliance_id,item_id) DO UPDATE SET quantity=quantity+excluded.quantity
-            """,(alliance["id"],item_id,quantity))
-            add_tx(conn,alliance["id"],user_id,"shop_buy",amount=cost,item_id=item_id,quantity=quantity,note="خرید از فروشگاه کامل بازی")
+        if not row or row[0]<cost:
+            conn.rollback()
+            return False,f"موجودی خزانه کافی نیست.\nهزینه: {money(cost)}\nخزانه: {money(row[0] if row else 0)}"
+        changed=conn.execute("UPDATE alliances SET treasury=treasury-? WHERE id=? AND treasury>=?",(cost,alliance["id"],cost))
+        if changed.rowcount!=1:
+            conn.rollback()
+            return False,"خرید انجام نشد."
+        conn.execute("""
+            INSERT INTO alliance_warehouse(alliance_id,item_id,quantity) VALUES(?,?,?)
+            ON CONFLICT(alliance_id,item_id) DO UPDATE SET quantity=quantity+excluded.quantity
+        """,(alliance["id"],item_id,quantity))
+        add_tx(conn,alliance["id"],user_id,"shop_buy",amount=cost,item_id=item_id,quantity=quantity,note="خرید از فروشگاه اقتصادی اتحاد")
         conn.commit()
     except Exception as error:
-        conn.rollback(); print(f"Alliance Shop Buy Error: {error}")
+        conn.rollback()
+        print(f"Alliance Shop Buy Error: {error}")
         return False,"خرید انجام نشد."
     finally:
         conn.close()
-    record_challenge_event(user_id,"shop_purchase",f"alliance_shop:{user_id}:{time.time_ns()}",amount=total_quantity)
-    return True,{"items":normalized,"cost":total_cost,"quantity":total_quantity,"treasury":int(alliance["treasury"])-total_cost}
+    record_challenge_event(user_id,"shop_purchase",f"alliance_shop:{user_id}:{time.time_ns()}",amount=quantity)
+    return True,{"name":item["name"],"quantity":quantity,"cost":cost}
 
 def distribute_items(actor_id, item_id, quantity, target_id=None):
     alliance = get_user_alliance(actor_id)
@@ -1464,6 +1466,8 @@ def distribute_items(actor_id, item_id, quantity, target_id=None):
         return False, "فقط مالک یا نایب‌سالار می‌تواند تجهیزات انبار را توزیع کند."
     if quantity <= 0:
         return False, "تعداد باید بیشتر از صفر باشد."
+    if not safe_shop_item(item_id):
+        return False, "توزیع این کالا از طریق اتحاد مجاز نیست."
     conn = database.get_connection()
     try:
         conn.execute("BEGIN IMMEDIATE")
@@ -1573,15 +1577,51 @@ def show_shop_categories(chat_id,user_id,message_id):
     if not can_manage(user_id):
         edit_or_send(chat_id,message_id,"فقط مالک یا نایب‌سالار می‌تواند از خزانه خرید کند.",inline([[btn("بازگشت","alliance_treasury")]]))
         return
-    shop.enter_alliance_mode(user_id)
-    shop.show_shop(chat_id,message_id)
+    rows=[]
+    for category in ("civilian","mines"):
+        if shop.SHOP_ITEMS.get(category,[]):
+            rows.append([btn(shop.CATEGORY_NAMES.get(category,category),f"alliance_shop_cat_{category}")])
+    rows.append([btn("📦 مشاهده انبار","alliance_warehouse")])
+    rows.append([btn("🔙 بازگشت","alliance_treasury")])
+    alliance=get_user_alliance(user_id)
+    edit_or_send(chat_id,message_id,
+        f"🛒 فروشگاه اقتصادی اتحاد\n\nخریدها از موجودی خزانه انجام می‌شوند.\n💰 موجودی خزانه: {money(alliance['treasury'])}",
+        inline(rows))
+
+def show_shop_category(chat_id,user_id,message_id,category):
+    if not can_manage(user_id) or category not in ("civilian","mines"):
+        return
+    rows=[]
+    for item in shop.SHOP_ITEMS.get(category,[]):
+        rows.append([btn(f"{item['name']} | {money(item['price'])}",f"alliance_shop_item_{item['id']}")])
+    rows.append([btn("🔙 دسته‌بندی‌ها","alliance_shop")])
+    edit_or_send(chat_id,message_id,f"🛒 {shop.CATEGORY_NAMES.get(category,category)}\n\nکالای موردنظر را انتخاب کنید:",inline(rows))
+
+
+def show_shop_item(chat_id,user_id,message_id,item_id):
+    if not can_manage(user_id):
+        return
+    item=safe_shop_item(item_id)
+    if not item:
+        edit_or_send(chat_id,message_id,"این کالا در فروشگاه اقتصادی اتحاد موجود نیست.",inline([[btn("بازگشت","alliance_shop")]]))
+        return
+    rows=[
+        [btn("خرید ۱ عدد",f"alliance_shop_buy_{item_id}_1"),btn("خرید ۵ عدد",f"alliance_shop_buy_{item_id}_5")],
+        [btn("خرید ۱۰ عدد",f"alliance_shop_buy_{item_id}_10"),btn("تعداد دلخواه",f"alliance_shop_custom_{item_id}")],
+        [btn("🔙 بازگشت","alliance_shop")],
+    ]
+    alliance=get_user_alliance(user_id)
+    edit_or_send(chat_id,message_id,
+        f"{item['name']}\n\nقیمت واحد: {money(item['price'])} دلار\nموجودی خزانه: {money(alliance['treasury'])}\n\nپس از خرید، کالا وارد انبار اتحاد می‌شود.",
+        inline(rows))
+
 
 def show_warehouse_item(chat_id,user_id,message_id,item_id):
     alliance=get_user_alliance(user_id)
     if not alliance: return
     qty=warehouse(alliance["id"]).get(item_id,0)
     rows=[]
-    if can_manage(user_id) and qty>0:
+    if can_manage(user_id) and qty>0 and safe_shop_item(item_id):
         rows.append([btn("🎁 توزیع بین همه اعضا",f"alliance_distribute_all_{item_id}")])
         rows.append([btn("👤 انتخاب یک عضو",f"alliance_distribute_one_{item_id}")])
     rows.append([btn("🔙 بازگشت","alliance_warehouse")])
@@ -1709,6 +1749,20 @@ def handle_waiting_text(chat_id, user_id, text, message_id=None):
         target_label = "تمام اعضا" if extra.get("all") else user_label(extra.get("target_id"))
         count = member_count(get_user_alliance(user_id)["id"]) if extra.get("all") else 1
         edit_or_send(chat_id, old_message_id, f"💰 تأیید پرداخت از خزانه\n\nدریافت‌کننده: {target_label}\nمبلغ برای هر کشور: {money(amount)}\nتعداد دریافت‌کنندگان: {count}\nهزینه کل: {money(amount*count)}\n\nپرداخت انجام شود؟", inline([[btn("✅ تأیید پرداخت", "alliance_payout_confirm"), btn("لغو", "alliance_payout_cancel")]]))
+        return True
+
+    if action == "shop_qty":
+        quantity = parse_positive_int(text)
+        if quantity is None:
+            sent = prompt(chat_id, "تعداد معتبر نیست. یک عدد بزرگ‌تر از صفر وارد کنید:", "تعداد")
+            set_waiting(user_id, action, sent_id(sent) or old_message_id, extra)
+            return True
+        ok, result = buy_alliance_item(user_id, extra["item_id"], quantity)
+        clear_waiting(user_id)
+        if ok:
+            edit_or_send(chat_id, old_message_id, f"✅ خرید انجام شد.\n{result['name']} × {result['quantity']}\nهزینه: {money(result['cost'])}\nکالا به انبار اتحاد اضافه شد.", inline([[btn("انبار اتحاد", "alliance_warehouse")], [btn("فروشگاه", "alliance_shop")]]))
+        else:
+            edit_or_send(chat_id, old_message_id, f"❌ {result}", inline([[btn("فروشگاه", "alliance_shop")]]))
         return True
 
     if action == "distribute_qty":
@@ -2035,6 +2089,29 @@ def handle_update(update):
         return
     if data == "alliance_shop":
         show_shop_categories(chat_id, user_id, message_id)
+        return
+    if data.startswith("alliance_shop_cat_"):
+        show_shop_category(chat_id,user_id,message_id,data[len("alliance_shop_cat_"):])
+        return
+    if data.startswith("alliance_shop_item_"):
+        show_shop_item(chat_id,user_id,message_id,data[len("alliance_shop_item_"):])
+        return
+    if data.startswith("alliance_shop_buy_"):
+        rest=data[len("alliance_shop_buy_"):]
+        try:
+            item_id,quantity_text=rest.rsplit("_",1)
+            quantity=int(quantity_text)
+        except Exception:
+            return
+        ok,result=buy_alliance_item(user_id,item_id,quantity)
+        edit_or_send(chat_id,message_id,("✅ خرید انجام شد و به انبار اضافه شد." if ok else f"❌ {result}"),inline([[btn("انبار اتحاد","alliance_warehouse")],[btn("فروشگاه","alliance_shop")]]))
+        return
+    if data.startswith("alliance_shop_custom_"):
+        item_id=data[len("alliance_shop_custom_"):]
+        if not safe_shop_item(item_id) or not can_manage(user_id):
+            return
+        sent=prompt(chat_id,f"تعداد خرید {item_name(item_id)} را وارد کنید:","تعداد")
+        set_waiting(user_id,"shop_qty",sent_id(sent) or message_id,{"item_id":item_id})
         return
     if data == "alliance_warehouse":
         show_warehouse(chat_id, user_id, message_id)
