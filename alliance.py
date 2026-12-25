@@ -654,6 +654,27 @@ def ensure_challenges(alliance_id):
                 """,(alliance_id,period,key,code,title,description,event_type,target,
                      random_challenge_xp(period, code) if period in ("daily", "weekly") else xp_reward,
                      money_reward,now(),duration_seconds))
+
+        # ردیف‌های همین چرخه که قبل از این نسخه ساخته شده‌اند نیز فقط یک‌بار
+        # به بازه XP جدید منتقل می‌شوند؛ مقادیر تصادفی معتبر دست‌نخورده می‌مانند.
+        old_daily = conn.execute("""
+            SELECT id,code FROM alliance_challenges
+            WHERE alliance_id=? AND period='daily' AND cycle_key=?
+              AND (xp_reward<1001 OR xp_reward>1699 OR xp_reward%100=0)
+        """,(alliance_id,daily_key)).fetchall()
+        for challenge_id, code in old_daily:
+            conn.execute("UPDATE alliance_challenges SET xp_reward=? WHERE id=?",
+                         (random_challenge_xp("daily",code),challenge_id))
+
+        old_weekly = conn.execute("""
+            SELECT id,code FROM alliance_challenges
+            WHERE alliance_id=? AND period='weekly' AND cycle_key=?
+              AND (xp_reward<3001 OR xp_reward>6999 OR xp_reward%100=0)
+        """,(alliance_id,weekly_key)).fetchall()
+        for challenge_id, code in old_weekly:
+            conn.execute("UPDATE alliance_challenges SET xp_reward=? WHERE id=?",
+                         (random_challenge_xp("weekly",code),challenge_id))
+
         conn.commit()
     finally:
         conn.close()
