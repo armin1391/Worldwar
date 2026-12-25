@@ -1113,6 +1113,7 @@ def join_alliance(user_id, alliance_id):
             """, (alliance_id, user_id, now()))
             add_tx(conn, alliance_id, user_id, "join", note="عضویت آزاد")
             conn.commit()
+            record_challenge_event(user_id, "member_join", f"member_join:{alliance_id}:{user_id}:{time.time_ns()}")
             return True, ("joined", alliance[1])
         conn.execute("""
             INSERT OR REPLACE INTO alliance_requests(alliance_id,user_id,created_at)
@@ -1157,6 +1158,8 @@ def review_join_request(leader_id, target_id, accept):
             add_tx(conn, alliance["id"], leader_id, "accept_request", note=str(target_id))
         conn.execute("DELETE FROM alliance_requests WHERE alliance_id=? AND user_id=?", (alliance["id"], target_id))
         conn.commit()
+        if accept:
+            record_challenge_event(target_id, "member_join", f"member_join:{alliance['id']}:{target_id}:{time.time_ns()}")
         if send_message:
             if accept:
                 send_message(target_id, f"✅ درخواست شما برای عضویت در اتحاد «{alliance['name']}» پذیرفته شد.")
@@ -1355,6 +1358,7 @@ def donate_to_treasury(user_id, amount):
         conn.execute("UPDATE alliances SET treasury=treasury+? WHERE id=? AND status='active'", (amount, alliance["id"]))
         add_tx(conn, alliance["id"], user_id, "donate", amount=amount, note="کمک به خزانه")
         conn.commit()
+        record_challenge_event(user_id, "donation", f"donate:{user_id}:{time.time_ns()}", amount=amount)
         # طبق درخواست، کمک مالی اعضا برای سایر اعضا اعلان نمی‌شود.
         return True, {"name": alliance["name"], "amount": amount}
     except Exception as error:
@@ -1492,6 +1496,7 @@ def distribute_items(actor_id, item_id, quantity, target_id=None):
         conn.execute("DELETE FROM alliance_warehouse WHERE alliance_id=? AND item_id=? AND quantity<=0", (alliance["id"], item_id))
         add_tx(conn, alliance["id"], actor_id, "distribute", item_id=item_id, quantity=quantity, note=f"target={target_id or 'all'}")
         conn.commit()
+        record_challenge_event(actor_id, "distribution", f"distribution:{actor_id}:{time.time_ns()}", amount=quantity)
         return True, shares
     except Exception as error:
         conn.rollback()
