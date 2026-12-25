@@ -455,6 +455,17 @@ def member_count(alliance_id):
     finally:
         conn.close()
 
+def capacity_member_count(alliance_id):
+    """ظرفیت فقط با اعضای عادی پر می‌شود؛ سازمان ملل ظرفیت رزرو نمی‌کند."""
+    conn = database.get_connection()
+    try:
+        return conn.execute(
+            "SELECT COUNT(*) FROM alliance_members WHERE alliance_id=? AND role!='admin'",
+            (alliance_id,)
+        ).fetchone()[0]
+    finally:
+        conn.close()
+
 
 def is_global_admin(user_id):
     try:
@@ -1307,7 +1318,10 @@ def join_alliance(user_id, alliance_id):
             return False, "این اتحاد وجود ندارد."
         level, _, _ = level_info(alliance[4])
         cap = capacity_for_level(level)
-        count = conn.execute("SELECT COUNT(*) FROM alliance_members WHERE alliance_id=?", (alliance_id,)).fetchone()[0]
+        count = conn.execute(
+            "SELECT COUNT(*) FROM alliance_members WHERE alliance_id=? AND role!='admin'",
+            (alliance_id,)
+        ).fetchone()[0]
         if not admin_join and count >= cap:
             conn.rollback()
             return False, "ظرفیت این اتحاد تکمیل شده است."
@@ -1370,7 +1384,10 @@ def review_join_request(leader_id, target_id, accept):
                 conn.execute("DELETE FROM alliance_requests WHERE alliance_id=? AND user_id=?", (alliance["id"], target_id))
                 conn.commit()
                 return False, "این بازیکن عضو اتحاد دیگری شده است."
-            count = conn.execute("SELECT COUNT(*) FROM alliance_members WHERE alliance_id=?", (alliance["id"],)).fetchone()[0]
+            count = conn.execute(
+                "SELECT COUNT(*) FROM alliance_members WHERE alliance_id=? AND role!='admin'",
+                (alliance["id"],)
+            ).fetchone()[0]
             if count >= alliance["capacity"]:
                 conn.rollback()
                 return False, "ظرفیت اتحاد تکمیل شده است."
@@ -1694,8 +1711,11 @@ def leave_alliance(user_id):
     conn = database.get_connection()
     try:
         conn.execute("BEGIN IMMEDIATE")
-        conn.execute("DELETE FROM alliance_members WHERE alliance_id=? AND user_id=?", (alliance["id"], user_id))
-        if conn.total_changes == 0:
+        deleted = conn.execute(
+            "DELETE FROM alliance_members WHERE alliance_id=? AND user_id=?",
+            (alliance["id"], user_id)
+        )
+        if deleted.rowcount != 1:
             conn.rollback()
             return False, "عضویت پیدا نشد."
         add_tx(conn, alliance["id"], user_id, "leave", note="خروج از اتحاد")
