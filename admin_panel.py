@@ -280,6 +280,7 @@ SETTINGS_CATEGORIES = {
     "trade": ("📦 تنظیمات تجارت", ["trade_enabled", "export_enabled", "import_enabled"]),
     "statement": ("📢 تنظیمات بیانیه", ["statement_enabled", "statement_auto_approve"]),
     "world": ("🌍 امکانات جهان بازی", ["companies_enabled", "alliances_enabled", "mine_income_enabled", "reports_enabled", "mine_payout_hour", "mine_payout_minute"]),
+    "alliance": ("🤝 تنظیمات اتحاد", ["alliance_member_protection_enabled", "alliance_leader_protection_enabled"]),
     "general": ("🔧 تنظیمات عمومی", ["join_required_enabled"]),
     "maintenance": ("🛠 تعمیرات", [
         "maintenance_country_enabled",
