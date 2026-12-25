@@ -6,6 +6,7 @@ import threading
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
+import config
 import database
 import settings
 import shop
@@ -50,6 +51,50 @@ def challenge_timer_worker():
 
 def now():
     return int(time.time())
+
+
+def gregorian_to_jalali(gy, gm, gd):
+    g_days = [0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334]
+    if gy > 1600:
+        jy = 979
+        gy -= 1600
+    else:
+        jy = 0
+        gy -= 621
+    gy2 = gy + 1 if gm > 2 else gy
+    days = (
+        365 * gy
+        + (gy2 + 3) // 4
+        - (gy2 + 99) // 100
+        + (gy2 + 399) // 400
+        - 80
+        + gd
+        + g_days[gm - 1]
+    )
+    jy += 33 * (days // 12053)
+    days %= 12053
+    jy += 4 * (days // 1461)
+    days %= 1461
+    if days > 365:
+        jy += (days - 1) // 365
+        days = (days - 1) % 365
+    if days < 186:
+        jm = 1 + days // 31
+        jd = 1 + days % 31
+    else:
+        jm = 7 + (days - 186) // 30
+        jd = 1 + (days - 186) % 30
+    return jy, jm, jd
+
+
+def persian_digits(value):
+    return str(value).translate(str.maketrans("0123456789", "۰۱۲۳۴۵۶۷۸۹"))
+
+
+def iran_datetime(timestamp):
+    dt = datetime.fromtimestamp(int(timestamp), TEHRAN)
+    jy, jm, jd = gregorian_to_jalali(dt.year, dt.month, dt.day)
+    return persian_digits(f"{jy:04d}/{jm:02d}/{jd:02d} - {dt:%H:%M:%S}")
 
 
 def money(value):
@@ -176,6 +221,25 @@ def init_alliance_tables():
                 created_at INTEGER NOT NULL,
                 PRIMARY KEY(alliance_id, user_id)
             )
+        """)
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS alliance_creation_requests (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER NOT NULL,
+                alliance_name TEXT NOT NULL,
+                description TEXT NOT NULL DEFAULT '',
+                username TEXT,
+                country TEXT,
+                amount INTEGER NOT NULL,
+                requested_at INTEGER NOT NULL,
+                status TEXT NOT NULL DEFAULT 'pending',
+                reviewed_by INTEGER,
+                reviewed_at INTEGER
+            )
+        """)
+        cur.execute("""
+            CREATE UNIQUE INDEX IF NOT EXISTS idx_pending_alliance_creation_user
+            ON alliance_creation_requests(user_id) WHERE status='pending'
         """)
         cur.execute("""
             CREATE TABLE IF NOT EXISTS alliance_challenges (
@@ -1218,6 +1282,242 @@ def review_join_request(leader_id, target_id, accept):
         conn.close()
 
 
+def submit_alliance_creation_request(user_id, name, description):
+    name = " ".join(str(name).strip().split())
+    description = str(description or "").strip()
+    if not 3 <= len(name) <= 32:
+        return False, "نام اتحاد باید بین ۳ تا ۳۲ کاراکتر باشد."
+    if len(description) > 500:
+        return False, "توضیحات اتحاد نباید بیشتر از ۵۰۰ کاراکتر باشد."
+
+    conn = database.get_connection()
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        user = conn.execute(
+            "SELECT country, budget, username FROM users WHERE user_id=?",
+            (user_id,)
+        ).fetchone()
+        if not user:
+            conn.rollback()
+            return False, "کاربر پیدا نشد."
+        country, budget, username = user
+        if not country:
+            conn.rollback()
+            return False, "ابتدا باید یک کشور انتخاب کنید."
+        if conn.execute(
+            "SELECT 1 FROM alliance_members WHERE user_id=?",
+            (user_id,)
+        ).fetchone():
+            conn.rollback()
+            return False, "شما از قبل عضو یک اتحاد هستید."
+        if int(budget or 0) < ALLIANCE_CREATE_COST:
+            conn.rollback()
+            return False, (
+                f"بودجه کافی نیست.\nهزینه ساخت: {money(ALLIANCE_CREATE_COST)} دلار"
+                f"\nبودجه شما: {money(budget)} دلار"
+            )
+        pending = conn.execute(
+            "SELECT id FROM alliance_creation_requests WHERE user_id=? AND status='pending'",
+            (user_id,)
+        ).fetchone()
+        if pending:
+            conn.rollback()
+            return False, "درخواست ساخت اتحاد شما از قبل در انتظار تأیید ادمین است."
+
+        requested_at = now()
+        cur = conn.execute("""
+            INSERT INTO alliance_creation_requests
+            (user_id, alliance_name, description, username, country, amount, requested_at, status)
+            VALUES (?, ?, ?, ?, ?, ?, ?, 'pending')
+        """, (
+            user_id, name, description, username, country,
+            ALLIANCE_CREATE_COST, requested_at
+        ))
+        request_id = cur.lastrowid
+        conn.commit()
+    except Exception as error:
+        conn.rollback()
+        print(f"Alliance Creation Request Error: {error}")
+        return False, "ثبت درخواست ساخت اتحاد انجام نشد."
+    finally:
+        conn.close()
+
+    username_text = f"@{username}" if username else "ثبت نشده"
+    admin_text = (
+        "🛡 درخواست جدید تأیید ساخت اتحاد\n"
+        "━━━━━━━━━━━━━━━━━━━━\n"
+        f"🏰 نام اتحاد: {name}\n"
+        f"👤 شناسه عددی کاربر: {user_id}\n"
+        f"🔗 نام کاربری: {username_text}\n"
+        f"🌍 کشور کاربر: {country}\n"
+        f"💰 مبلغ ساخت: {money(ALLIANCE_CREATE_COST)} دلار\n"
+        f"📅 تاریخ و ساعت ایران: {iran_datetime(requested_at)}\n"
+        f"📝 توضیحات: {description or 'بدون توضیحات'}\n"
+        "━━━━━━━━━━━━━━━━━━━━\n"
+        "با تأیید شما هزینه کسر و اتحاد ساخته می‌شود."
+    )
+    markup = inline([[
+        btn("✅ تأیید و ساخت اتحاد", f"alliance_admin_approve_{request_id}"),
+        btn("❌ رد درخواست", f"alliance_admin_reject_{request_id}")
+    ]])
+    admin_ids = getattr(config, "ADMINS", [])
+    sent_to_admin = False
+    for admin_id in admin_ids:
+        try:
+            result = send_message(admin_id, admin_text, markup) if send_message else None
+            if isinstance(result, dict) and result.get("ok"):
+                sent_to_admin = True
+        except Exception as error:
+            print(f"Alliance Admin Request Send Error [{admin_id}]: {error}")
+
+    if not sent_to_admin:
+        print(f"Alliance creation request {request_id} saved but no admin message was confirmed.")
+    return True, request_id
+
+
+def review_alliance_creation_request(admin_id, request_id, approve):
+    if admin_id not in getattr(config, "ADMINS", []):
+        return False, "شما اجازه بررسی این درخواست را ندارید."
+
+    conn = database.get_connection()
+    created = None
+    requester_id = None
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        request = conn.execute("""
+            SELECT user_id, alliance_name, description, country, amount, status
+            FROM alliance_creation_requests WHERE id=?
+        """, (request_id,)).fetchone()
+        if not request:
+            conn.rollback()
+            return False, "درخواست پیدا نشد."
+        requester_id, name, description, country, amount, status = request
+        if status != "pending":
+            conn.rollback()
+            return False, "این درخواست قبلاً بررسی شده است."
+
+        if not approve:
+            conn.execute("""
+                UPDATE alliance_creation_requests
+                SET status='rejected', reviewed_by=?, reviewed_at=?
+                WHERE id=? AND status='pending'
+            """, (admin_id, now(), request_id))
+            conn.commit()
+            if send_message:
+                send_message(requester_id, f"❌ درخواست ساخت اتحاد «{name}» توسط ادمین رد شد.")
+            return True, "درخواست ساخت اتحاد رد شد."
+
+        user = conn.execute(
+            "SELECT budget, country FROM users WHERE user_id=?",
+            (requester_id,)
+        ).fetchone()
+        if not user or not user[1]:
+            conn.execute("""
+                UPDATE alliance_creation_requests
+                SET status='failed', reviewed_by=?, reviewed_at=?
+                WHERE id=?
+            """, (admin_id, now(), request_id))
+            conn.commit()
+            if send_message:
+                send_message(requester_id, "❌ درخواست ساخت اتحاد انجام نشد؛ کشور کاربر در دسترس نیست.")
+            return False, "کشور کاربر در دسترس نیست."
+        if conn.execute(
+            "SELECT 1 FROM alliance_members WHERE user_id=?",
+            (requester_id,)
+        ).fetchone():
+            conn.execute("""
+                UPDATE alliance_creation_requests
+                SET status='failed', reviewed_by=?, reviewed_at=?
+                WHERE id=?
+            """, (admin_id, now(), request_id))
+            conn.commit()
+            if send_message:
+                send_message(requester_id, "❌ درخواست ساخت اتحاد انجام نشد؛ شما در این فاصله عضو یک اتحاد شده‌اید.")
+            return False, "کاربر در این فاصله عضو اتحاد دیگری شده است."
+        if int(user[0] or 0) < int(amount):
+            conn.execute("""
+                UPDATE alliance_creation_requests
+                SET status='failed', reviewed_by=?, reviewed_at=?
+                WHERE id=?
+            """, (admin_id, now(), request_id))
+            conn.commit()
+            if send_message:
+                send_message(requester_id, "❌ درخواست ساخت اتحاد انجام نشد؛ بودجه شما دیگر کافی نیست.")
+            return False, "بودجه کاربر برای ساخت اتحاد کافی نیست."
+
+        changed = conn.execute("""
+            UPDATE users SET budget=budget-?
+            WHERE user_id=? AND budget>=?
+        """, (amount, requester_id, amount))
+        if changed.rowcount != 1:
+            conn.rollback()
+            return False, "کسر هزینه ساخت انجام نشد؛ دوباره بررسی کنید."
+
+        cur = conn.execute("""
+            INSERT INTO alliances(name, leader_id, treasury, status, created_at, xp, description, join_mode)
+            VALUES (?, ?, 0, 'active', ?, 0, ?, 'approval')
+        """, (name, requester_id, now(), description))
+        alliance_id = cur.lastrowid
+        conn.execute("""
+            INSERT INTO alliance_members(alliance_id, user_id, role, joined_at)
+            VALUES (?, ?, 'leader', ?)
+        """, (alliance_id, requester_id, now()))
+        add_tx(conn, alliance_id, requester_id, "create", amount=amount, note="ساخت اتحاد با تأیید ادمین")
+        conn.execute("""
+            UPDATE alliance_creation_requests
+            SET status='approved', reviewed_by=?, reviewed_at=?
+            WHERE id=? AND status='pending'
+        """, (admin_id, now(), request_id))
+        conn.commit()
+        created = (alliance_id, name, country, description)
+    except Exception as error:
+        conn.rollback()
+        print(f"Alliance Creation Approval Error: {error}")
+        return False, "ساخت اتحاد انجام نشد؛ ممکن است نام اتحاد تکراری باشد."
+    finally:
+        conn.close()
+
+    if created:
+        try:
+            ensure_challenges(created[0])
+        except Exception as error:
+            print(f"Alliance Challenge Initialization Error: {error}")
+        if send_message:
+            try:
+                send_message(requester_id, f"✅ درخواست شما تأیید شد و اتحاد «{name}» ساخته شد.\n👑 شما مالک اتحاد هستید.\n⭐ سطح ۱ | ظرفیت ۳ کشور")
+            except Exception as error:
+                print(f"Alliance Creation User Notify Error: {error}")
+        publish_alliance_announcement(name, country, description)
+        return True, f"اتحاد «{name}» ساخته و اعلام شد."
+    return False, "درخواست ساخت اتحاد بررسی نشد."
+
+
+def publish_alliance_announcement(name, country, description):
+    announcement = (
+        "🤝 اتحاد جدیدی تشکیل شد!\n\n"
+        f"🌍 نام اتحاد: {name}\n"
+        f"👑 بنیان‌گذار: {country}\n"
+        f"📝 توضیحات: {description or 'بدون توضیحات'}\n\n"
+        "یک اتحاد جدید در جهان ورلد وار تشکیل شده است!\n\n"
+        "📢 کشورهای جهان می‌توانند از طریق بخش «اتحادها» در ربات، "
+        "این اتحاد را پیدا کنند و برای عضویت در آن اقدام کنند.\n\n"
+        "⚔️ با پیوستن به اتحادها، قدرت همکاری و رقابت خود را افزایش دهید!\n\n"
+        "🌐 World War | اتحادهای جهان"
+    )
+    destinations = []
+    for key in ("STATEMENT_CHANNEL_ID", "STATEMENT_GROUP_ID"):
+        destination = getattr(config, key, None)
+        if destination and destination not in destinations:
+            destinations.append(destination)
+    for destination in destinations:
+        try:
+            result = send_message(destination, announcement) if send_message else None
+            if not isinstance(result, dict) or not result.get("ok"):
+                print(f"Alliance Announcement Error: failed to send to {destination}.")
+        except Exception as error:
+            print(f"Alliance Announcement Error [{destination}]: {error}")
+
+
 def create_alliance(user_id,name):
     name=" ".join(str(name).strip().split())
     if not 3<=len(name)<=32:
@@ -1684,22 +1984,43 @@ def show_requests_and_members(chat_id, user_id, message_id):
 
 
 def start_create(chat_id, user_id, message_id):
+    user = database.get_user(user_id)
     if get_user_alliance(user_id):
         edit_or_send(chat_id, message_id, "شما از قبل عضو یک اتحاد هستید.", inline([[btn("بازگشت", "alliance")]]))
+        return
+    if not user or not user.get("country"):
+        edit_or_send(chat_id, message_id, "برای درخواست ساخت اتحاد، ابتدا باید یک کشور انتخاب کنید.", inline([[btn("بازگشت", "alliance")]]))
+        return
+    if int(user.get("budget") or 0) < ALLIANCE_CREATE_COST:
+        edit_or_send(chat_id, message_id, f"بودجه کافی نیست.\nهزینه ساخت: {money(ALLIANCE_CREATE_COST)} دلار", inline([[btn("بازگشت", "alliance")]]))
+        return
+    conn = database.get_connection()
+    try:
+        pending = conn.execute(
+            "SELECT 1 FROM alliance_creation_requests WHERE user_id=? AND status='pending'",
+            (user_id,)
+        ).fetchone()
+    finally:
+        conn.close()
+    if pending:
+        edit_or_send(chat_id, message_id, "درخواست ساخت اتحاد شما در انتظار تأیید ادمین است.", inline([[btn("بازگشت", "alliance")]]))
         return
     sent = prompt(chat_id, "🏰 نام اتحاد را ارسال کنید (۳ تا ۳۲ کاراکتر):", "نام اتحاد")
     set_waiting(user_id, "create_name", sent_id(sent) or message_id)
 
 
-def show_create_confirmation(chat_id,user_id,message_id,name):
-    user=database.get_or_create_user(user_id)
-    body=("🏰 تأیید ساخت اتحاد\n\n"
-          f"نام: {name}\n"
-          f"هزینه: {money(ALLIANCE_CREATE_COST)} دلار\n"
-          f"بودجه شما: {money(user['budget'])} دلار\n\n"
-          "ساخت اتحاد را تأیید می‌کنید؟")
-    set_waiting(user_id,"create_confirm",message_id,{"name":name})
-    edit_or_send(chat_id,message_id,body,inline([[btn("✅ تأیید ساخت","alliance_create_confirm"),btn("❌ لغو","alliance_cancel")]]))
+def show_create_confirmation(chat_id, user_id, message_id, name, description):
+    user = database.get_or_create_user(user_id)
+    body = (
+        "🏰 بررسی درخواست ساخت اتحاد\n\n"
+        f"نام: {name}\n"
+        f"توضیحات: {description or 'بدون توضیحات'}\n"
+        f"هزینه ساخت: {money(ALLIANCE_CREATE_COST)} دلار\n"
+        f"بودجه شما: {money(user['budget'])} دلار\n\n"
+        "پس از ارسال، درخواست برای ادمین‌ها فرستاده می‌شود و فقط با تأیید آن‌ها اتحاد ساخته خواهد شد."
+    )
+    set_waiting(user_id, "create_confirm", message_id, {"name": name, "description": description})
+    edit_or_send(chat_id, message_id, body, inline([[btn("📨 ارسال درخواست به ادمین", "alliance_create_confirm"), btn("❌ لغو", "alliance_cancel")]]))
 
 def handle_waiting_text(chat_id, user_id, text, message_id=None):
     session = waiting.get(user_id)
@@ -1719,7 +2040,19 @@ def handle_waiting_text(chat_id, user_id, text, message_id=None):
             sent = prompt(chat_id, "❌ نام باید بین ۳ تا ۳۲ کاراکتر باشد. دوباره ارسال کنید:", "نام اتحاد")
             set_waiting(user_id, action, sent_id(sent) or old_message_id)
             return True
-        show_create_confirmation(chat_id, user_id, old_message_id, name)
+        sent = prompt(chat_id, "📝 توضیحات اتحاد را ارسال کنید (حداکثر ۵۰۰ کاراکتر). برای بدون توضیحات، «ندارد» بنویسید:", "توضیحات اتحاد")
+        set_waiting(user_id, "create_description", sent_id(sent) or old_message_id, {"name": name})
+        return True
+
+    if action == "create_description":
+        description = str(text).strip()
+        if len(description) > 500:
+            sent = prompt(chat_id, "❌ توضیحات نباید بیشتر از ۵۰۰ کاراکتر باشد. دوباره ارسال کنید:", "توضیحات اتحاد")
+            set_waiting(user_id, action, sent_id(sent) or old_message_id, extra)
+            return True
+        if description.lower() in ("ندارد", "بدون توضیحات", "none"):
+            description = ""
+        show_create_confirmation(chat_id, user_id, old_message_id, extra.get("name", ""), description)
         return True
 
     if action == "donate":
@@ -1883,6 +2216,24 @@ def handle_update(update):
     user_id = (callback.get("from") or {}).get("id")
     if not chat_id or not message_id or not user_id:
         return
+
+    if data.startswith("alliance_admin_"):
+        if user_id not in getattr(config, "ADMINS", []):
+            return
+        approve = data.startswith("alliance_admin_approve_")
+        prefix = "alliance_admin_approve_" if approve else "alliance_admin_reject_"
+        request_id = safe_int(data[len(prefix):])
+        if request_id is None:
+            return
+        ok, result = review_alliance_creation_request(user_id, request_id, approve)
+        edit_or_send(
+            chat_id,
+            message_id,
+            ("✅ " if ok else "❌ ") + result,
+            inline([[btn("این درخواست بررسی شد", "alliance_noop")]])
+        )
+        return
+
     if not settings.is_enabled("alliances_enabled"):
         if send_message:
             send_message(chat_id, "⛔ سیستم اتحادها غیرفعال است.")
@@ -1906,10 +2257,20 @@ def handle_update(update):
             edit_or_send(chat_id, message_id, "جلسه ساخت اتحاد منقضی شده است.", inline([[btn("ساخت اتحاد", "alliance_create")]]))
             return
         extra = session.get("extra") or {}
-        ok, result = create_alliance(user_id, extra.get("name", ""))
+        ok, result = submit_alliance_creation_request(
+            user_id,
+            extra.get("name", ""),
+            extra.get("description", "")
+        )
         clear_waiting(user_id)
         if ok:
-            edit_or_send(chat_id, message_id, f"✅ اتحاد «{result}» ساخته شد.\n👑 شما مالک اتحاد هستید.\n⭐ سطح ۱ | ظرفیت ۳ کشور", inline([[btn("پروفایل اتحاد", "alliance_my")]]))
+            edit_or_send(
+                chat_id,
+                message_id,
+                "📨 درخواست ساخت اتحاد برای ادمین‌ها ارسال شد.\n"
+                "پس از بررسی و تأیید ادمین، هزینه ساخت کسر و اتحاد ایجاد می‌شود.",
+                inline([[btn("بازگشت به اتحادها", "alliance")]])
+            )
         else:
             edit_or_send(chat_id, message_id, f"❌ {result}", inline([[btn("تلاش دوباره", "alliance_create")], [btn("بازگشت", "alliance")]]))
         return
