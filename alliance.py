@@ -2,6 +2,7 @@
 """سیستم بازطراحی‌شده اتحادهای World War."""
 
 import time
+import threading
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
@@ -19,18 +20,32 @@ send_message = None
 edit_message = None
 send_photo = None
 waiting = {}
+challenge_worker_started = False
 
 
 def setup(send_message_function, edit_message_function, send_photo_function=None, delete_message_function=None):
-    global send_message, edit_message, send_photo, delete_message
+    global send_message, edit_message, send_photo, delete_message, challenge_worker_started
     send_message = send_message_function
     edit_message = edit_message_function
     send_photo = send_photo_function
     delete_message = delete_message_function
     init_alliance_tables()
+    if not challenge_worker_started:
+        threading.Thread(target=challenge_timer_worker, daemon=True, name="AllianceChallengeTimer").start()
+        challenge_worker_started = True
 
 delete_message = None
 profile_photo_messages = set()
+
+
+def challenge_timer_worker():
+    while True:
+        time.sleep(15)
+        try:
+            if settings.is_enabled("alliances_enabled"):
+                check_timed_challenges()
+        except Exception as error:
+            print(f"Alliance Challenge Timer Error: {error}")
 
 
 def now():
