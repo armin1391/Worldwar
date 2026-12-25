@@ -3,6 +3,7 @@
 
 import time
 import threading
+import random
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
@@ -534,6 +535,32 @@ def notify_members(alliance_id, text, only_ids=None):
             print(f"Alliance Notify Error: {error}")
 
 
+def random_challenge_xp(period, code):
+    """پاداش تصادفیِ غیررُند؛ چالش سخت‌تر در بازه بالاتری قرار می‌گیرد."""
+    if period == "daily":
+        hard = {
+            "daily_treasury_50m", "daily_shop_quantity", "daily_distribution",
+            "daily_recruit", "daily_active_members", "daily_donors",
+        }
+        medium = {"daily_victory_1", "daily_shop_purchase", "daily_donation_2"}
+        low_range, mid_range, high_range = (1001, 1250), (1251, 1500), (1501, 1699)
+    elif period == "weekly":
+        hard = {
+            "weekly_treasury_500m", "weekly_shop_quantity", "weekly_recruit_4",
+            "weekly_active_10", "weekly_challenges_5",
+        }
+        medium = {"weekly_attack_60", "weekly_victory_8", "weekly_shop_8", "weekly_distribution_15"}
+        low_range, mid_range, high_range = (3001, 4300), (4301, 5600), (5601, 6999)
+    else:
+        return None
+
+    bounds = high_range if code in hard else mid_range if code in medium else low_range
+    value = random.randint(*bounds)
+    while value % 100 == 0:
+        value = random.randint(*bounds)
+    return value
+
+
 def daily_templates():
     return [
         ("daily_attack_5","۵ حمله موفق ثبت کنید","اعضای شرکت‌کننده در مجموع ۵ حمله موفق در بازی ثبت کنند.","attack",5,1200,200_000_000,0),
@@ -625,7 +652,8 @@ def ensure_challenges(alliance_id):
                      xp_reward,money_reward,status,created_at,duration_seconds)
                     VALUES(?,?,?,?,?,?,?,?,?,?,'active',?,?)
                 """,(alliance_id,period,key,code,title,description,event_type,target,
-                     xp_reward,money_reward,now(),duration_seconds))
+                     random_challenge_xp(period, code) if period in ("daily", "weekly") else xp_reward,
+                     money_reward,now(),duration_seconds))
         conn.commit()
     finally:
         conn.close()
@@ -679,24 +707,32 @@ def start_challenge(user_id,challenge_id):
         """,(challenge_id,)).fetchone()
         if not row or row[0]!=alliance["id"]:
             conn.rollback(); return False,"این چالش برای اتحاد شما نیست."
-        if row[1]!="active":
-            conn.rollback(); return False,"این چالش قبلاً شروع شده یا دیگر قابل انتخاب نیست."
         daily_key,weekly_key=cycle_keys()
         expected_key = weekly_key if row[3]=="weekly" else daily_key
         if row[2]!=expected_key:
             conn.rollback(); return False,"چرخه این چالش به پایان رسیده است."
 
-        # هر عضو در هر دسته (روزانه/هفتگی/ساعتی) فقط یک چالش ناتمام می‌تواند داشته باشد.
-        existing=conn.execute("""
-            SELECT c.title FROM alliance_challenge_participants p
-            JOIN alliance_challenges c ON c.id=p.challenge_id
-            WHERE c.alliance_id=? AND c.period=? AND c.cycle_key=?
-              AND c.status IN ('active','running') AND p.user_id=?
+        # در هر دسته فقط یک چالش برای کل اتحاد اجرا می‌شود؛ همه اعضا روی همان کار می‌کنند.
+        running = conn.execute("""
+            SELECT id,title FROM alliance_challenges
+            WHERE alliance_id=? AND period=? AND cycle_key=? AND status='running'
             LIMIT 1
-        """,(alliance["id"],row[3],expected_key,user_id)).fetchone()
-        if existing:
+        """,(alliance["id"],row[3],expected_key)).fetchone()
+        if running:
+            if int(running[0]) == int(challenge_id):
+                started = now()
+                conn.execute("""
+                    INSERT OR IGNORE INTO alliance_challenge_participants
+                    (challenge_id,user_id,started_at,contribution)
+                    SELECT ?,user_id,?,0 FROM alliance_members WHERE alliance_id=?
+                """,(challenge_id,started,alliance["id"]))
+                conn.commit()
+                return True,f"چالش «{row[5]}» در حال اجراست و همه اعضای اتحاد در آن شرکت دارند."
             conn.rollback()
-            return False,f"شما در چالش «{existing[0]}» از بخش { {'daily':'روزانه','weekly':'هفتگی','hourly':'ساعتی'}.get(row[3],row[3]) } شرکت کرده‌اید. تا تکمیل آن، چالش دیگری از همین بخش نمی‌توانید انتخاب کنید."
+            return False,f"چالش «{running[1]}» هنوز تمام نشده است. همه اعضا باید ابتدا همان چالش را کامل کنند."
+
+        if row[1]!="active":
+            conn.rollback(); return False,"این چالش قبلاً تکمیل شده یا دیگر قابل انتخاب نیست."
 
         if row[3]=="hourly":
             if alliance["leader_id"]!=user_id or alliance["role"]!="leader":
@@ -715,12 +751,20 @@ def start_challenge(user_id,challenge_id):
             """,(challenge_id,started,alliance["id"]))
             conn.commit()
             return True,f"چالش ساعتی «{row[5]}» شروع شد. همه اعضای فعلی اتحاد در آن شرکت دارند و محدودیت زمانی ندارد."
+        started=now()
+        changed=conn.execute("""
+            UPDATE alliance_challenges
+            SET status='running',started_at=?,started_by=?,expires_at=NULL,duration_seconds=0
+            WHERE id=? AND status='active'
+        """,(started,user_id,challenge_id))
+        if changed.rowcount!=1:
+            conn.rollback(); return False,"شروع چالش انجام نشد."
         conn.execute("""
             INSERT OR IGNORE INTO alliance_challenge_participants(challenge_id,user_id,started_at,contribution)
-            VALUES(?,?,?,0)
-        """,(challenge_id,user_id,now()))
+            SELECT ?,user_id,?,0 FROM alliance_members WHERE alliance_id=?
+        """,(challenge_id,started,alliance["id"]))
         conn.commit()
-        return True,"شما در این چالش شرکت کردید. فعالیت‌های بعد از این لحظه محاسبه می‌شوند."
+        return True,"چالش شروع شد؛ همه اعضای اتحاد در همین چالش مشترک شرکت می‌کنند و فعالیت‌های بعد از شروع محاسبه می‌شوند."
     except Exception as error:
         conn.rollback(); print(f"Alliance Challenge Start Error: {error}")
         return False,"شروع چالش انجام نشد."
@@ -766,16 +810,20 @@ def record_challenge_event(user_id,event_type,event_key,amount=1):
                 FROM alliance_challenges
                 WHERE alliance_id=? AND period IN ('daily','weekly','hourly')
                   AND ((period IN ('daily','hourly') AND cycle_key=?) OR (period='weekly' AND cycle_key=?))
-                  AND event_type=? AND status IN ('active','running')
+                  AND event_type=? AND status='running'
             """,(alliance["id"],daily_key,weekly_key,challenge_event_type)).fetchall()
             for cid,target,progress,xp,money_reward,title in rows:
                 participant=conn.execute("""
                     SELECT started_at FROM alliance_challenge_participants WHERE challenge_id=? AND user_id=?
                 """,(cid,user_id)).fetchone()
-                if challenge_event_type!="member_join" and not participant:
-                    continue
                 if participant and int(participant[0])>timestamp:
                     continue
+                if not participant:
+                    conn.execute("""
+                        INSERT OR IGNORE INTO alliance_challenge_participants
+                        (challenge_id,user_id,started_at,contribution)
+                        VALUES(?,?,?,0)
+                    """,(cid,user_id,timestamp))
                 unique_types=("active_members","donation_members","shop_buyers")
                 dedupe=f"{challenge_event_type}:{user_id}" if challenge_event_type in unique_types else str(event_key)
                 inserted=conn.execute("""
