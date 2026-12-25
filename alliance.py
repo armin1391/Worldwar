@@ -22,6 +22,7 @@ edit_message = None
 send_photo = None
 waiting = {}
 challenge_worker_started = False
+last_challenge_cycle = None
 
 
 def setup(send_message_function, edit_message_function, send_photo_function=None, delete_message_function=None):
@@ -44,9 +45,27 @@ def challenge_timer_worker():
         time.sleep(15)
         try:
             if settings.is_enabled("alliances_enabled"):
-                check_timed_challenges()
+                refresh_challenge_cycles()
         except Exception as error:
             print(f"Alliance Challenge Timer Error: {error}")
+
+
+def refresh_challenge_cycles():
+    """در نیمه‌شب تهران، چالش‌های روزانه/ساعتی و شنبه‌ها هفتگی را تازه می‌کند."""
+    global last_challenge_cycle
+    current_keys = cycle_keys()
+    if current_keys == last_challenge_cycle:
+        return
+    conn = database.get_connection()
+    try:
+        alliance_ids = [row[0] for row in conn.execute(
+            "SELECT id FROM alliances WHERE status='active'"
+        ).fetchall()]
+    finally:
+        conn.close()
+    for alliance_id in alliance_ids:
+        ensure_challenges(alliance_id)
+    last_challenge_cycle = current_keys
 
 
 def now():
@@ -333,7 +352,7 @@ def xp_needed_for_next_level(level):
     if level == 1:
         return 10_000
     # افزایش‌ها به‌صورت متناوب و غیررُند: ۲۶۵۰ و ۱۷۵۰ XP
-    return 2_650 if level % 2 == 0 else 1_750
+    return 2_650 if level % 2 == 0 else 1_550
 
 
 def level_info(xp):
@@ -741,27 +760,6 @@ def record_challenge_event(user_id,event_type,event_key,amount=1):
     conn=database.get_connection()
     try:
         conn.execute("BEGIN IMMEDIATE")
-        if event_type=="donation":
-            timed=conn.execute("""
-                SELECT id,target,progress,xp_reward,money_reward,title
-                FROM alliance_challenges
-                WHERE alliance_id=? AND period='hourly' AND event_type='timed_treasury'
-                  AND status='running' AND expires_at>?
-            """,(alliance["id"],timestamp)).fetchall()
-            for cid,target,progress,xp,money_reward,title in timed:
-                inserted=conn.execute("""
-                    INSERT OR IGNORE INTO alliance_challenge_events(challenge_id,event_key,user_id,created_at)
-                    VALUES(?,?,?,?)
-                """,(cid,f"timed:{event_key}",user_id,timestamp))
-                if inserted.rowcount==0: continue
-                new_progress=min(int(target),int(progress)+amount)
-                conn.execute("UPDATE alliance_challenges SET progress=? WHERE id=? AND status='running'",(new_progress,cid))
-                if new_progress>=int(target):
-                    changed=conn.execute("UPDATE alliance_challenges SET status='completed',completed_at=? WHERE id=? AND status='running'",(timestamp,cid))
-                    if changed.rowcount==1:
-                        apply_challenge_reward(conn,alliance["id"],user_id,cid,xp,money_reward,title)
-                        completed.append((cid,title,xp,money_reward))
-
         for challenge_event_type in mapped:
             rows=conn.execute("""
                 SELECT id,target,progress,xp_reward,money_reward,title
