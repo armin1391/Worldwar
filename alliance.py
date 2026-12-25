@@ -1325,13 +1325,13 @@ def join_alliance(user_id, alliance_id):
             if admin_join:
                 notify_members(
                     alliance_id,
-                    f"🌐 سازمان ملل وارد اتحادیه «{alliance[1]}» شد تا بررسی‌های لازم را انجام دهد.\\n\\n"
+                    f"🌐 سازمان ملل وارد اتحادیه «{alliance[1]}» شد تا بررسی‌های لازم را انجام دهد.\n\n"
                     "جای نگرانی نیست؛ حضور سازمان ملل برای نظارت و اطمینان از روند امور است."
                 )
             else:
                 notify_members(
                     alliance_id,
-                    f"🎉 کشور «{user_label(user_id)}» به اتحاد «{alliance[1]}» پیوست!\\n"
+                    f"🎉 کشور «{user_label(user_id)}» به اتحاد «{alliance[1]}» پیوست!\n"
                     "به عضو جدید خوش‌آمد بگویید. 🤝",
                     only_ids=[m["user_id"] for m in get_members(alliance_id) if m["user_id"] != user_id]
                 )
@@ -1342,7 +1342,7 @@ def join_alliance(user_id, alliance_id):
         """, (alliance_id, user_id, now()))
         conn.commit()
         if send_message:
-            send_message(alliance[2], f"📥 درخواست عضویت جدید\\n\\nکشور «{user_label(user_id)}» درخواست عضویت در اتحاد «{alliance[1]}» را ارسال کرده است.", inline([[btn("بررسی درخواست", "alliance_requests")]]))
+            send_message(alliance[2], f"📥 درخواست عضویت جدید\n\nکشور «{user_label(user_id)}» درخواست عضویت در اتحاد «{alliance[1]}» را ارسال کرده است.", inline([[btn("بررسی درخواست", "alliance_requests")]]))
         return True, ("requested", alliance[1])
     except Exception as error:
         conn.rollback()
@@ -1383,7 +1383,7 @@ def review_join_request(leader_id, target_id, accept):
                 record_challenge_event(target_id, "member_join", f"member_join:{alliance['id']}:{target_id}:{time.time_ns()}")
             notify_members(
                 alliance["id"],
-                f"🎉 کشور «{user_label(target_id)}» به اتحاد «{alliance['name']}» پیوست!\\n"
+                f"🎉 کشور «{user_label(target_id)}» به اتحاد «{alliance['name']}» پیوست!\n"
                 "به عضو جدید خوش‌آمد بگویید. 🤝",
                 only_ids=[m["user_id"] for m in get_members(alliance["id"]) if m["user_id"] != target_id]
             )
@@ -1703,7 +1703,7 @@ def leave_alliance(user_id):
         if not is_global_admin(user_id):
             notify_members(
                 alliance["id"],
-                f"⚠️ کشور «{user_label(user_id)}» از اتحاد «{alliance['name']}» خارج شد.\\n"
+                f"⚠️ کشور «{user_label(user_id)}» از اتحاد «{alliance['name']}» خارج شد.\n"
                 "بهتر است از این پس وضعیت آن را با دقت بیشتری زیر نظر داشته باشیم؛ "
                 "احتمال نفوذی بودن وجود دارد."
             )
@@ -1752,7 +1752,8 @@ def transfer_leadership(leader_id, new_leader_id):
             conn.rollback()
             return False, "بازیکن انتخاب‌شده عضو اتحاد نیست."
         conn.execute("UPDATE alliance_members SET role='member' WHERE alliance_id=? AND role='deputy'", (alliance["id"],))
-        conn.execute("UPDATE alliance_members SET role='deputy' WHERE alliance_id=? AND user_id=?", (alliance["id"], leader_id))
+        if not is_global_admin(leader_id):
+            conn.execute("UPDATE alliance_members SET role='deputy' WHERE alliance_id=? AND user_id=?", (alliance["id"], leader_id))
         conn.execute("UPDATE alliance_members SET role='leader' WHERE alliance_id=? AND user_id=?", (alliance["id"], new_leader_id))
         conn.execute("UPDATE alliances SET leader_id=? WHERE id=?", (new_leader_id, alliance["id"]))
         add_tx(conn, alliance["id"], leader_id, "transfer_leader", note=str(new_leader_id))
