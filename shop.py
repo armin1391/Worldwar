@@ -269,133 +269,62 @@ def show_item(chat_id,message_id,item,quantity=1):
               f"💵 قیمت واحد: {item['price']:,}\n💳 قیمت کل: {total:,}\n\n{status}")
     edit_message(chat_id,message_id,text,keyboards.shop_item_keyboard(item["id"]))
 
-def add_to_cart(user_id, item_id, quantity):
-    item = find_item(item_id)
-
+def add_to_cart(user_id,item_id,quantity):
+    item=find_item(item_id)
     if item is None:
         return
+    cart=_active_cart(user_id)
+    if item_id not in cart:
+        cart[item_id]={"id":item_id,"name":item["name"],"price":item["price"],"quantity":0}
+    cart[item_id]["quantity"]+=quantity
 
-    if user_id not in carts:
-        carts[user_id] = {}
+def get_cart_quantity(user_id,item_id):
+    return _active_cart(user_id).get(item_id,{}).get("quantity",0)
 
-    if item_id not in carts[user_id]:
-        carts[user_id][item_id] = {
-            "id": item_id,
-            "name": item["name"],
-            "price": item["price"],
-            "quantity": 0
-        }
-
-    carts[user_id][item_id]["quantity"] += quantity
-
-
-# تعداد فعلی آیتم
-def get_cart_quantity(user_id, item_id):
-    if user_id not in carts:
-        return 0
-
-    if item_id not in carts[user_id]:
-        return 0
-
-    return carts[user_id][item_id]["quantity"]
-
-
-# نمایش سبد خرید
-def show_cart(chat_id, message_id):
-    user = database.get_or_create_user(chat_id)
-
-    cart = carts.get(chat_id, {})
-
+def show_cart(chat_id,message_id):
+    cart=_active_cart(chat_id)
     if not cart:
-        text = (
-            "🛒 سبد خرید\n\n"
-            "سبد خرید شما خالی است."
-        )
-
-        edit_message(
-            chat_id,
-            message_id,
-            text,
-            {
-                "inline_keyboard": [
-                    [
-                        {
-                            "text": "🛍️ ادامه خرید",
-                            "callback_data": "shop_menu"
-                        }
-                    ]
-                ]
-            }
-        )
-
+        rows=[[{"text":"🛍️ ادامه خرید","callback_data":"shop_menu"}]]
+        if chat_id in alliance_mode_users:
+            rows.append([{"text":"🔙 بازگشت به اتحاد","callback_data":"alliance"}])
+        edit_message(chat_id,message_id,"🛒 سبد خرید\n\nسبد خرید شما خالی است.",{"inline_keyboard":rows})
         return
-
-    total_price = 0
-    cart_items = []
-
-    for item in cart.values():
-        item_total = (
-            item["price"] *
-            item["quantity"]
-        )
-
-        total_price += item_total
-        cart_items.append(item)
-
-    if user["budget"] >= total_price:
-        budget_status = "✅ بودجه کافی است"
+    total_price=sum(item["price"]*item["quantity"] for item in cart.values())
+    if chat_id in alliance_mode_users:
+        import alliance
+        current=alliance.get_user_alliance(chat_id)
+        balance=int(current["treasury"]) if current else 0
+        balance_label=f"💰 خزانه اتحاد: {balance:,}"
     else:
-        budget_status = "❌ بودجه کافی نیست"
+        user=database.get_or_create_user(chat_id)
+        balance=int(user["budget"])
+        balance_label=f"💰 بودجه شما: {balance:,}"
+    status="✅ موجودی کافی است" if balance>=total_price else "❌ موجودی کافی نیست"
+    text=("🛒 سبد خرید\n\n"+balance_label+f"\n💳 قیمت کل خرید: {total_price:,}\n\n{status}\n\n"
+          "برای حذف یک آیتم، روی دکمه همان آیتم بزن:")
+    cart_keyboard=keyboards.cart_keyboard(list(cart.values()))
+    cart_keyboard["inline_keyboard"].append([{"text":"🗑️ خالی کردن سبد","callback_data":"shop_clear_cart"}])
+    if chat_id in alliance_mode_users:
+        cart_keyboard["inline_keyboard"].append([{"text":"📦 انبار اتحاد","callback_data":"alliance_warehouse"}])
+        cart_keyboard["inline_keyboard"].append([{"text":"🔙 بازگشت به اتحاد","callback_data":"alliance"}])
+    edit_message(chat_id,message_id,text,cart_keyboard)
 
-    text = (
-        "🛒 سبد خرید\n\n"
-        f"💰 بودجه شما: {user['budget']:,}\n"
-        f"💳 قیمت کل خرید: {total_price:,}\n\n"
-        f"{budget_status}\n\n"
-        "برای حذف یک آیتم، روی دکمه همان آیتم بزن:"
-    )
+def remove_from_cart(user_id,item_id):
+    cart=_active_cart(user_id)
+    cart.pop(item_id,None)
+    if not cart:
+        if user_id in alliance_mode_users:
+            alliance_carts.pop(user_id,None)
+        else:
+            carts.pop(user_id,None)
 
-    cart_keyboard = keyboards.cart_keyboard(cart_items)
-
-    cart_keyboard["inline_keyboard"].append(
-        [
-            {
-                "text": "🗑️ خالی کردن سبد",
-                "callback_data": "shop_clear_cart"
-            }
-        ]
-    )
-
-    edit_message(
-        chat_id,
-        message_id,
-        text,
-        cart_keyboard
-    )
-
-
-# حذف آیتم از سبد
-def remove_from_cart(user_id, item_id):
-    if user_id not in carts:
-        return
-
-    if item_id in carts[user_id]:
-        del carts[user_id][item_id]
-
-    if not carts[user_id]:
-        del carts[user_id]
-
-
-# لغو خرید
 def cancel_cart(user_id):
-    if user_id in carts:
-        del carts[user_id]
+    if user_id in alliance_mode_users:
+        alliance_carts.pop(user_id,None)
+    else:
+        carts.pop(user_id,None)
+    waiting_custom_quantity.pop(user_id,None)
 
-    if user_id in waiting_custom_quantity:
-        del waiting_custom_quantity[user_id]
-
-
-# تسویه خرید
 def checkout(chat_id, message_id):
     user = database.get_or_create_user(chat_id)
 
