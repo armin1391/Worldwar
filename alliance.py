@@ -551,6 +551,10 @@ def random_challenge_xp(period, code):
         }
         medium = {"weekly_attack_60", "weekly_victory_8", "weekly_shop_8", "weekly_distribution_15"}
         low_range, mid_range, high_range = (3001, 4300), (4301, 5600), (5601, 6999)
+    elif period == "hourly":
+        hard = {"hourly_treasury_100m"}
+        medium = {"hourly_shop_3"}
+        low_range, mid_range, high_range = (501, 750), (751, 950), (951, 1199)
     else:
         return None
 
@@ -652,7 +656,7 @@ def ensure_challenges(alliance_id):
                      xp_reward,money_reward,status,created_at,duration_seconds)
                     VALUES(?,?,?,?,?,?,?,?,?,?,'active',?,?)
                 """,(alliance_id,period,key,code,title,description,event_type,target,
-                     random_challenge_xp(period, code) if period in ("daily", "weekly") else xp_reward,
+                     random_challenge_xp(period, code),
                      money_reward,now(),duration_seconds))
 
         # ردیف‌های همین چرخه که قبل از این نسخه ساخته شده‌اند نیز فقط یک‌بار
@@ -674,6 +678,15 @@ def ensure_challenges(alliance_id):
         for challenge_id, code in old_weekly:
             conn.execute("UPDATE alliance_challenges SET xp_reward=? WHERE id=?",
                          (random_challenge_xp("weekly",code),challenge_id))
+
+        old_hourly = conn.execute("""
+            SELECT id,code FROM alliance_challenges
+            WHERE alliance_id=? AND period='hourly' AND cycle_key=?
+              AND (xp_reward<501 OR xp_reward>1199 OR xp_reward%100=0)
+        """,(alliance_id,daily_key)).fetchall()
+        for challenge_id, code in old_hourly:
+            conn.execute("UPDATE alliance_challenges SET xp_reward=? WHERE id=?",
+                         (random_challenge_xp("hourly",code),challenge_id))
 
         conn.commit()
     finally:
