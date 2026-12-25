@@ -490,6 +490,18 @@ def handle_update(update):
     if not chat_id or not message_id:
         return
 
+    if data == "alliance_shop":
+        enter_alliance_mode(chat_id)
+        return
+    if isinstance(data, str) and data.startswith("alliance_"):
+        leave_alliance_mode(chat_id)
+        return
+    if data == "alliance":
+        leave_alliance_mode(chat_id)
+        return
+    if data == "back_main_menu":
+        leave_alliance_mode(chat_id)
+
     # ورود به بازار
     if data == "arms_market":
 
