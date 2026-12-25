@@ -407,60 +407,85 @@ def execute_attack(attacker_id, defender_id, percent):
 # دریافت کشورهای قابل حمله
 # ==============================
 
+def get_alliance_attack_exclusions(attacker_id):
+    """فیلتر اعضای هم‌اتحادی و رهبران اتحادها با دو تنظیم مستقل."""
+    if not settings.is_enabled("alliances_enabled"):
+        return set()
+
+    protect_members = settings.is_enabled("alliance_member_protection_enabled")
+    protect_leaders = settings.is_enabled("alliance_leader_protection_enabled")
+    if not protect_members and not protect_leaders:
+        return set()
+
+    connection = database.get_connection()
+    try:
+        rows = connection.execute(
+            "SELECT m.user_id, m.alliance_id, a.leader_id "
+            "FROM alliance_members AS m JOIN alliances AS a ON a.id = m.alliance_id "
+            "WHERE a.status = 'active'"
+        ).fetchall()
+
+        excluded = set()
+        attacker_alliance_id = None
+        for member_id, alliance_id, leader_id in rows:
+            if int(member_id) == int(attacker_id):
+                attacker_alliance_id = int(alliance_id)
+            if protect_leaders and leader_id is not None:
+                excluded.add(int(leader_id))
+
+        if protect_members and attacker_alliance_id is not None:
+            for member_id, alliance_id, _leader_id in rows:
+                if int(alliance_id) == attacker_alliance_id:
+                    excluded.add(int(member_id))
+
+        excluded.discard(int(attacker_id))
+        return excluded
+    finally:
+        connection.close()
+
+
 def get_attack_targets(attacker_id):
     selected_countries = database.get_selected_countries()
-
     attacker = database.get_user(attacker_id)
-
     if attacker is None:
         return [], 0
 
     targets = []
     protected_count = 0
-
     try:
-        import alliance
-        alliance_exclusions = alliance.get_attack_exclusions(attacker_id)
+        alliance_exclusions = get_alliance_attack_exclusions(attacker_id)
     except Exception as error:
         print(f"Alliance Attack Protection Error: {error}")
         alliance_exclusions = set()
 
-    # وضعیت دکمه فقط یک‌بار خوانده می‌شود تا در همین فهرست یکسان اعمال شود.
     protection_enabled = settings.is_enabled("new_country_protection_enabled")
-    protection_hours = settings.get("new_country_protection_hours")
-    protection_seconds = max(0, int(protection_hours)) * 3600
+    protection_hours = max(0, int(settings.get("new_country_protection_hours")))
+    protection_seconds = protection_hours * 3600
     current_time = time.time()
 
     for player in selected_countries:
-
-        # کشور خود بازیکن نمایش داده نشود
-        if player["user_id"] == attacker_id:
+        player_id = int(player["user_id"])
+        if player_id == int(attacker_id):
+            continue
+        if player_id in alliance_exclusions:
             continue
 
-        # اعضای اتحاد همچنان طبق قانون اتحاد از فهرست حمله خارج می‌مانند.
-        # این مورد نباید به‌عنوان کشور تازه‌تأسیس شمرده شود.
-        if player["user_id"] in alliance_exclusions:
-            continue
-
-        # فقط وقتی دکمه محافظت روشن است، کشورهای تازه‌تأسیس مخفی شوند.
         if protection_enabled and protection_seconds > 0:
             selected_at = player.get("country_selected_at")
             if selected_at is not None:
                 try:
                     age = current_time - float(selected_at)
-                except (TypeError, ValueError):
+                except (TypeError, ValueError, OverflowError):
                     age = protection_seconds
-
-                if 0 <= age < protection_seconds:
+                if age < 0:
+                    age = 0
+                if age < protection_seconds:
                     protected_count += 1
                     continue
 
-        # با خاموش بودن دکمه، همه کشورهای خارج از اتحاد و غیر از کشور خود
-        # بدون فیلتر تازه‌تأسیس بودن در فهرست نمایش داده می‌شوند.
         targets.append(player)
 
     return targets, protected_count
-
 
 # ==============================
 # اتصال Attack به Bot
