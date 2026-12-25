@@ -1176,7 +1176,7 @@ def show_manage(chat_id, user_id, message_id):
         rows.append([btn("📥 درخواست‌های عضویت", "alliance_requests")])
         rows.append([btn("👑 انتقال مالکیت", "alliance_transfer_list")])
         rows.append([btn("🔐 تغییر روش عضویت", "alliance_toggle_join")])
-        if member_count(alliance["id"]) == 1:
+        if is_global_admin(user_id) or member_count(alliance["id"]) == 1:
             rows.append([btn("🗑 انحلال اتحاد", "alliance_disband_ask")])
     for member in members:
         lines.append(f"• {role_name(member['role'])} — {member['country'] or user_label(member['user_id'])}")
@@ -1720,7 +1720,7 @@ def disband_alliance(user_id):
     alliance = get_user_alliance(user_id)
     if not alliance or not is_leader(user_id):
         return False, "فقط مالک می‌تواند اتحاد را منحل کند."
-    if member_count(alliance["id"]) > 1:
+    if member_count(alliance["id"]) > 1 and not is_global_admin(user_id):
         return False, "برای انحلال، ابتدا باید اعضای دیگر از اتحاد خارج شوند."
     conn = database.get_connection()
     try:
