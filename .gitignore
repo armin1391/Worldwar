@@ -1,0 +1,7 @@
+*.db
+worldwar.db
+*.sqlite
+*.sqlite3
+
+# اطلاعات خصوصی پرداخت؛ هرگز در GitHub ثبت نشود
+paid_shop_config.py

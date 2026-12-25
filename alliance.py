@@ -1,0 +1,2092 @@
+# -*- coding: utf-8 -*-
+"""سیستم بازطراحی‌شده اتحادهای World War."""
+
+import time
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
+
+import database
+import settings
+import shop
+
+TEHRAN = ZoneInfo("Asia/Tehran")
+ALLIANCE_CREATE_COST = 200_000_000_000
+MAX_LEVEL = 100
+MAX_CAPACITY = 30
+CANCEL_TEXTS = {"لغو", "انصراف", "cancel", "/cancel"}
+
+send_message = None
+edit_message = None
+send_photo = None
+waiting = {}
+
+
+def setup(send_message_function, edit_message_function, send_photo_function=None, delete_message_function=None):
+    global send_message, edit_message, send_photo, delete_message
+    send_message = send_message_function
+    edit_message = edit_message_function
+    send_photo = send_photo_function
+    delete_message = delete_message_function
+    init_alliance_tables()
+
+delete_message = None
+profile_photo_messages = set()
+
+
+def now():
+    return int(time.time())
+
+
+def money(value):
+    try:
+        return f"{int(value):,}"
+    except (TypeError, ValueError):
+        return "0"
+
+
+def digits(value):
+    table = str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "01234567890123456789")
+    return str(value).translate(table)
+
+
+def parse_positive_int(value):
+    raw = digits(value).replace(",", "").replace("،", "").replace("٬", "").replace(" ", "")
+    if not raw.isdigit():
+        return None
+    number = int(raw)
+    return number if number > 0 else None
+
+
+def inline(rows):
+    return {"inline_keyboard": rows}
+
+
+def btn(label, data):
+    return {"text": str(label), "callback_data": str(data)}
+
+
+def edit_or_send(chat_id, message_id, text, markup=None):
+    if message_id is not None and message_id in profile_photo_messages:
+        try:
+            if delete_message:
+                delete_message(chat_id, message_id)
+        except Exception as error:
+            print(f"Alliance Profile Photo Delete Error: {error}")
+        profile_photo_messages.discard(message_id)
+        return send_message(chat_id, text, markup) if send_message else None
+    if message_id is not None and edit_message:
+        return edit_message(chat_id, message_id, text, markup)
+    if send_message:
+        return send_message(chat_id, text, markup)
+    return None
+
+
+def sent_id(result):
+    if isinstance(result, dict):
+        payload = result.get("result")
+        if isinstance(payload, dict):
+            return payload.get("message_id")
+        return result.get("message_id")
+    return None
+
+
+def prompt(chat_id, text, placeholder=None):
+    markup = {"force_reply": True, "selective": True}
+    if placeholder:
+        markup["input_field_placeholder"] = str(placeholder)[:64]
+    return send_message(chat_id, text, markup) if send_message else None
+
+
+def set_waiting(user_id, action, message_id=None, extra=None):
+    waiting[user_id] = {"action": action, "message_id": message_id, "extra": extra or {}}
+
+
+def clear_waiting(user_id):
+    waiting.pop(user_id, None)
+
+
+def is_cancel(text):
+    return str(text).strip().lower() in CANCEL_TEXTS
+
+
+def init_alliance_tables():
+    conn = database.get_connection()
+    cur = conn.cursor()
+    try:
+        cur.execute("PRAGMA foreign_keys = ON")
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS alliances (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL,
+                tag TEXT,
+                leader_id INTEGER NOT NULL,
+                treasury INTEGER NOT NULL DEFAULT 0 CHECK(treasury >= 0),
+                status TEXT NOT NULL DEFAULT 'active',
+                created_at INTEGER NOT NULL
+            )
+        """)
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS alliance_members (
+                alliance_id INTEGER NOT NULL,
+                user_id INTEGER NOT NULL,
+                role TEXT NOT NULL DEFAULT 'member',
+                joined_at INTEGER NOT NULL,
+                PRIMARY KEY (alliance_id, user_id)
+            )
+        """)
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS alliance_warehouse (
+                alliance_id INTEGER NOT NULL,
+                item_id TEXT NOT NULL,
+                quantity INTEGER NOT NULL DEFAULT 0 CHECK(quantity >= 0),
+                PRIMARY KEY (alliance_id, item_id)
+            )
+        """)
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS alliance_transactions (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                alliance_id INTEGER NOT NULL,
+                user_id INTEGER,
+                tx_type TEXT NOT NULL,
+                amount INTEGER NOT NULL DEFAULT 0,
+                item_id TEXT,
+                quantity INTEGER NOT NULL DEFAULT 0,
+                note TEXT,
+                created_at INTEGER NOT NULL
+            )
+        """)
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS alliance_requests (
+                alliance_id INTEGER NOT NULL,
+                user_id INTEGER NOT NULL,
+                created_at INTEGER NOT NULL,
+                PRIMARY KEY(alliance_id, user_id)
+            )
+        """)
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS alliance_challenges (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                alliance_id INTEGER NOT NULL,
+                period TEXT NOT NULL,
+                cycle_key TEXT NOT NULL,
+                code TEXT NOT NULL,
+                title TEXT NOT NULL,
+                description TEXT NOT NULL,
+                event_type TEXT NOT NULL,
+                target INTEGER NOT NULL,
+                progress INTEGER NOT NULL DEFAULT 0,
+                xp_reward INTEGER NOT NULL,
+                money_reward INTEGER NOT NULL,
+                status TEXT NOT NULL DEFAULT 'active',
+                completed_at INTEGER,
+                created_at INTEGER NOT NULL,
+                UNIQUE(alliance_id, period, cycle_key, code)
+            )
+        """)
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS alliance_challenge_participants (
+                challenge_id INTEGER NOT NULL,
+                user_id INTEGER NOT NULL,
+                started_at INTEGER NOT NULL,
+                contribution INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY(challenge_id, user_id)
+            )
+        """)
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS alliance_challenge_events (
+                challenge_id INTEGER NOT NULL,
+                event_key TEXT NOT NULL,
+                user_id INTEGER NOT NULL,
+                created_at INTEGER NOT NULL,
+                UNIQUE(challenge_id, event_key)
+            )
+        """)
+        columns = {row[1] for row in cur.execute("PRAGMA table_info(alliances)").fetchall()}
+        migrations = {
+            "xp": "INTEGER NOT NULL DEFAULT 0",
+            "description": "TEXT NOT NULL DEFAULT ''",
+            "photo_file_id": "TEXT",
+            "join_mode": "TEXT NOT NULL DEFAULT 'approval'",
+        }
+        for name, definition in migrations.items():
+            if name not in columns:
+                cur.execute(f"ALTER TABLE alliances ADD COLUMN {name} {definition}")
+        cur.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_one_alliance_per_user ON alliance_members(user_id)")
+        cur.execute("""
+            CREATE UNIQUE INDEX IF NOT EXISTS idx_active_alliance_name
+            ON alliances(name) WHERE status = 'active'
+        """)
+        cur.execute("""
+            CREATE UNIQUE INDEX IF NOT EXISTS idx_active_alliance_tag
+            ON alliances(tag) WHERE status = 'active' AND tag IS NOT NULL
+        """)
+        cur.execute("CREATE INDEX IF NOT EXISTS idx_alliance_challenges_cycle ON alliance_challenges(alliance_id, period, cycle_key)")
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
+def add_tx(cur, alliance_id, user_id, tx_type, amount=0, item_id=None, quantity=0, note=""):
+    cur.execute("""
+        INSERT INTO alliance_transactions
+        (alliance_id, user_id, tx_type, amount, item_id, quantity, note, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    """, (alliance_id, user_id, tx_type, amount, item_id, quantity, str(note), now()))
+
+
+def level_info(xp):
+    xp = max(0, int(xp or 0))
+    level = 1
+    used = 0
+    while level < MAX_LEVEL:
+        needed = level * 100_000
+        if xp < used + needed:
+            return level, xp - used, needed
+        used += needed
+        level += 1
+    return MAX_LEVEL, 0, 0
+
+
+def capacity_for_level(level):
+    level = max(1, min(MAX_LEVEL, int(level)))
+    if level <= 5:
+        return 3 + ((level - 1) // 2)
+    return min(MAX_CAPACITY, 5 + ((level - 5) * 25 // 95))
+
+
+def user_label(user_id):
+    user = database.get_user(user_id)
+    if user and user.get("country"):
+        return user["country"]
+    return f"بازیکن {user_id}"
+
+
+def get_user_alliance(user_id):
+    conn = database.get_connection()
+    try:
+        row = conn.execute("""
+            SELECT a.id, a.name, a.tag, a.leader_id, a.treasury, a.status,
+                   a.created_at, a.xp, a.description, a.photo_file_id,
+                   a.join_mode, m.role
+            FROM alliance_members m
+            JOIN alliances a ON a.id = m.alliance_id
+            WHERE m.user_id = ? AND a.status = 'active'
+            LIMIT 1
+        """, (user_id,)).fetchone()
+        if not row:
+            return None
+        level, progress, needed = level_info(row[7])
+        return {
+            "id": row[0], "name": row[1], "tag": row[2],
+            "leader_id": row[3], "treasury": row[4], "status": row[5],
+            "created_at": row[6], "xp": row[7], "description": row[8] or "",
+            "photo_file_id": row[9], "join_mode": row[10], "role": row[11],
+            "level": level, "level_progress": progress, "level_needed": needed,
+            "capacity": capacity_for_level(level),
+        }
+    finally:
+        conn.close()
+
+
+def get_alliance(alliance_id):
+    conn = database.get_connection()
+    try:
+        row = conn.execute("""
+            SELECT id, name, tag, leader_id, treasury, status, created_at,
+                   xp, description, photo_file_id, join_mode
+            FROM alliances WHERE id = ? AND status = 'active'
+        """, (alliance_id,)).fetchone()
+        if not row:
+            return None
+        level, progress, needed = level_info(row[7])
+        return {
+            "id": row[0], "name": row[1], "tag": row[2], "leader_id": row[3],
+            "treasury": row[4], "status": row[5], "created_at": row[6],
+            "xp": row[7], "description": row[8] or "", "photo_file_id": row[9],
+            "join_mode": row[10], "level": level, "level_progress": progress,
+            "level_needed": needed, "capacity": capacity_for_level(level),
+        }
+    finally:
+        conn.close()
+
+
+def get_members(alliance_id):
+    conn = database.get_connection()
+    try:
+        rows = conn.execute("""
+            SELECT m.user_id, m.role, m.joined_at, u.country
+            FROM alliance_members m
+            LEFT JOIN users u ON u.user_id = m.user_id
+            WHERE m.alliance_id = ?
+            ORDER BY CASE m.role WHEN 'leader' THEN 0 WHEN 'deputy' THEN 1 ELSE 2 END,
+                     m.joined_at ASC
+        """, (alliance_id,)).fetchall()
+        return [{"user_id": r[0], "role": r[1], "joined_at": r[2], "country": r[3]} for r in rows]
+    finally:
+        conn.close()
+
+
+def member_count(alliance_id):
+    conn = database.get_connection()
+    try:
+        return conn.execute("SELECT COUNT(*) FROM alliance_members WHERE alliance_id=?", (alliance_id,)).fetchone()[0]
+    finally:
+        conn.close()
+
+
+def is_leader(user_id):
+    alliance = get_user_alliance(user_id)
+    return bool(alliance and alliance["leader_id"] == user_id and alliance["role"] == "leader")
+
+
+def can_manage(user_id):
+    alliance = get_user_alliance(user_id)
+    return bool(alliance and alliance["role"] in ("leader", "deputy"))
+
+
+def get_attack_exclusions(attacker_id):
+    """اعضای اتحاد مهاجم و رهبران همه اتحادها از فهرست هدف حذف می‌شوند."""
+    if not settings.is_enabled("alliances_enabled"):
+        return set()
+    conn = database.get_connection()
+    try:
+        rows = conn.execute("""
+            SELECT m.user_id, a.id, a.leader_id
+            FROM alliance_members m
+            JOIN alliances a ON a.id = m.alliance_id
+            WHERE a.status = 'active'
+        """).fetchall()
+        attacker_alliance_id = None
+        protected = set()
+        for member_id, alliance_id, leader_id in rows:
+            if leader_id is not None:
+                protected.add(int(leader_id))
+            if int(member_id) == int(attacker_id):
+                attacker_alliance_id = int(alliance_id)
+        if attacker_alliance_id is not None:
+            for member_id, alliance_id, leader_id in rows:
+                if int(alliance_id) == attacker_alliance_id:
+                    protected.add(int(member_id))
+        protected.discard(int(attacker_id))
+        return protected
+    finally:
+        conn.close()
+
+
+def warehouse(alliance_id):
+    conn = database.get_connection()
+    try:
+        rows = conn.execute("""
+            SELECT item_id, quantity FROM alliance_warehouse
+            WHERE alliance_id = ? AND quantity > 0 ORDER BY item_id
+        """, (alliance_id,)).fetchall()
+        return {r[0]: r[1] for r in rows if safe_shop_item(r[0])}
+    finally:
+        conn.close()
+
+
+def safe_shop_item(item_id):
+    # خرید و توزیع فقط برای کالاهای غیرنظامی و اقتصادی فروشگاه فعال است.
+    for category in ("civilian", "mines"):
+        for item in shop.SHOP_ITEMS.get(category, []):
+            if item.get("id") == item_id:
+                return item
+    return None
+
+
+def item_name(item_id):
+    item = shop.find_item(item_id)
+    return item.get("name", item_id) if item else str(item_id)
+
+
+def warehouse_text(alliance_id):
+    stock = warehouse(alliance_id)
+    if not stock:
+        return "انبار اتحاد خالی است."
+    return "\n".join(f"• {item_name(item_id)} × {money(qty)}" for item_id, qty in stock.items())
+
+
+def notify_members(alliance_id, text, only_ids=None):
+    ids = only_ids if only_ids is not None else [m["user_id"] for m in get_members(alliance_id)]
+    if not send_message:
+        return
+    for user_id in ids:
+        try:
+            send_message(user_id, text)
+        except Exception as error:
+            print(f"Alliance Notify Error: {error}")
+
+
+def daily_templates():
+    return [
+        ("daily_attacks", "⚔️ ۵ حمله انجام دهید", "مجموعاً ۵ حمله موفق توسط اعضایی که چالش را شروع کرده‌اند ثبت کنید.", "attack", 5, 1200, 12000),
+        ("daily_victories", "🏆 در ۲ نبرد پیروز شوید", "دو کشور را در نبردهای بازی شکست دهید؛ پیروزی اعضا با هم جمع می‌شود.", "victory", 2, 3000, 30000),
+    ]
+
+
+def weekly_templates():
+    return [
+        ("weekly_attacks", "⚔️ ۱۲۰ حمله انجام دهید", "مجموع حملات تمام اعضای شرکت‌کننده باید به ۱۲۰ برسد؛ تعداد کشورهای هدف مهم نیست.", "attack", 120, 200000, 2000000),
+        ("weekly_victories", "🏆 در ۱۰ نبرد پیروز شوید", "مجموع پیروزی‌های اعضای شرکت‌کننده باید به ۱۰ برسد.", "victory", 10, 500000, 5000000),
+    ]
+
+
+def cycle_keys():
+    current = datetime.now(TEHRAN)
+    daily = current.strftime("%Y-%m-%d")
+    monday = (current - timedelta(days=current.weekday())).date()
+    weekly = monday.strftime("%Y-%m-%d")
+    return daily, weekly
+
+
+def ensure_challenges(alliance_id):
+    daily_key, weekly_key = cycle_keys()
+    conn = database.get_connection()
+    try:
+        for period, key, templates in (
+            ("daily", daily_key, daily_templates()),
+            ("weekly", weekly_key, weekly_templates()),
+        ):
+            for code, title, description, event_type, target, xp_reward, money_reward in templates:
+                conn.execute("""
+                    INSERT OR IGNORE INTO alliance_challenges
+                    (alliance_id, period, cycle_key, code, title, description,
+                     event_type, target, xp_reward, money_reward, status, created_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?)
+                """, (alliance_id, period, key, code, title, description,
+                      event_type, target, xp_reward, money_reward, now()))
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def current_challenges(alliance_id, period=None):
+    ensure_challenges(alliance_id)
+    daily_key, weekly_key = cycle_keys()
+    conn = database.get_connection()
+    try:
+        if period == "daily":
+            rows = conn.execute("""
+                SELECT * FROM alliance_challenges
+                WHERE alliance_id=? AND period='daily' AND cycle_key=?
+                ORDER BY id
+            """, (alliance_id, daily_key)).fetchall()
+        elif period == "weekly":
+            rows = conn.execute("""
+                SELECT * FROM alliance_challenges
+                WHERE alliance_id=? AND period='weekly' AND cycle_key=?
+                ORDER BY id
+            """, (alliance_id, weekly_key)).fetchall()
+        else:
+            rows = conn.execute("""
+                SELECT * FROM alliance_challenges
+                WHERE alliance_id=? AND
+                ((period='daily' AND cycle_key=?) OR (period='weekly' AND cycle_key=?))
+                ORDER BY CASE period WHEN 'daily' THEN 0 ELSE 1 END, id
+            """, (alliance_id, daily_key, weekly_key)).fetchall()
+        names = ["id", "alliance_id", "period", "cycle_key", "code", "title",
+                 "description", "event_type", "target", "progress", "xp_reward",
+                 "money_reward", "status", "completed_at", "created_at"]
+        return [dict(zip(names, row)) for row in rows]
+    finally:
+        conn.close()
+
+
+def challenge_participant(challenge_id, user_id):
+    conn = database.get_connection()
+    try:
+        return conn.execute("""
+            SELECT started_at, contribution FROM alliance_challenge_participants
+            WHERE challenge_id=? AND user_id=?
+        """, (challenge_id, user_id)).fetchone()
+    finally:
+        conn.close()
+
+
+def start_challenge(user_id, challenge_id):
+    alliance = get_user_alliance(user_id)
+    if not alliance:
+        return False, "برای شرکت در چالش باید عضو اتحاد باشید."
+    ensure_challenges(alliance["id"])
+    conn = database.get_connection()
+    try:
+        row = conn.execute("""
+            SELECT alliance_id, status, cycle_key, period
+            FROM alliance_challenges WHERE id=?
+        """, (challenge_id,)).fetchone()
+        if not row or row[0] != alliance["id"] or row[1] != "active":
+            return False, "این چالش فعال نیست."
+        daily_key, weekly_key = cycle_keys()
+        if row[2] != (daily_key if row[3] == "daily" else weekly_key):
+            return False, "مهلت این چالش تمام شده است."
+        conn.execute("""
+            INSERT OR IGNORE INTO alliance_challenge_participants
+            (challenge_id, user_id, started_at, contribution)
+            VALUES (?, ?, ?, 0)
+        """, (challenge_id, user_id, now()))
+        conn.commit()
+        return True, "شما در این چالش شرکت کردید. فعالیت‌های بعد از این لحظه محاسبه می‌شوند."
+    except Exception as error:
+        conn.rollback()
+        print(f"Alliance Challenge Start Error: {error}")
+        return False, "شروع چالش انجام نشد."
+    finally:
+        conn.close()
+
+
+def record_challenge_event(user_id, event_type, event_key):
+    """از attack.py فقط پس از اجرای موفق رویداد بازی فراخوانی می‌شود."""
+    if not settings.is_enabled("alliances_enabled"):
+        return
+    alliance = get_user_alliance(user_id)
+    if not alliance or event_type not in ("attack", "victory"):
+        return
+    ensure_challenges(alliance["id"])
+    timestamp = now()
+    daily_key, weekly_key = cycle_keys()
+    conn = database.get_connection()
+    completed_messages = []
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        rows = conn.execute("""
+            SELECT id, period, cycle_key, target, progress, xp_reward,
+                   money_reward, status, title
+            FROM alliance_challenges
+            WHERE alliance_id=? AND event_type=? AND status='active'
+              AND ((period='daily' AND cycle_key=?) OR (period='weekly' AND cycle_key=?))
+        """, (alliance["id"], event_type, daily_key, weekly_key)).fetchall()
+        for challenge_id, period, cycle_key, target, progress, xp_reward, money_reward, status, title in rows:
+            participant = conn.execute("""
+                SELECT started_at FROM alliance_challenge_participants
+                WHERE challenge_id=? AND user_id=?
+            """, (challenge_id, user_id)).fetchone()
+            if not participant or int(participant[0]) > timestamp:
+                continue
+            inserted = conn.execute("""
+                INSERT OR IGNORE INTO alliance_challenge_events
+                (challenge_id, event_key, user_id, created_at)
+                VALUES (?, ?, ?, ?)
+            """, (challenge_id, str(event_key), user_id, timestamp))
+            if inserted.rowcount == 0:
+                continue
+            conn.execute("""
+                UPDATE alliance_challenge_participants
+                SET contribution=contribution+1
+                WHERE challenge_id=? AND user_id=?
+            """, (challenge_id, user_id))
+            new_progress = min(int(target), int(progress) + 1)
+            conn.execute("""
+                UPDATE alliance_challenges SET progress=?
+                WHERE id=? AND status='active'
+            """, (new_progress, challenge_id))
+            if new_progress >= int(target):
+                completed = conn.execute("""
+                    UPDATE alliance_challenges SET status='completed', completed_at=?
+                    WHERE id=? AND status='active'
+                """, (timestamp, challenge_id))
+                if completed.rowcount == 1:
+                    conn.execute("UPDATE alliances SET xp=xp+? WHERE id=?", (xp_reward, alliance["id"]))
+                    contributors = conn.execute("""
+                        SELECT user_id, contribution
+                        FROM alliance_challenge_participants
+                        WHERE challenge_id=? AND contribution>0
+                        ORDER BY user_id
+                    """, (challenge_id,)).fetchall()
+                    total_contribution = sum(int(x[1]) for x in contributors)
+                    if total_contribution > 0 and money_reward > 0:
+                        distributed = 0
+                        for index, (member_id, contribution) in enumerate(contributors):
+                            share = (int(money_reward) * int(contribution)) // total_contribution
+                            if index == len(contributors) - 1:
+                                share = int(money_reward) - distributed
+                            distributed += share
+                            if share > 0:
+                                conn.execute("UPDATE users SET budget=budget+? WHERE user_id=?", (share, member_id))
+                    completed_messages.append((title, xp_reward, money_reward))
+        conn.commit()
+    except Exception as error:
+        conn.rollback()
+        print(f"Alliance Challenge Event Error: {error}")
+    finally:
+        conn.close()
+    for title, xp_reward, money_reward in completed_messages:
+        notify_members(
+            alliance["id"],
+            f"🏆 چالش اتحاد کامل شد!\n\n{title}\n✨ پاداش اتحاد: {money(xp_reward)} XP\n💰 پاداش نقدی مشارکت‌کنندگان از خزانه چالش: {money(money_reward)}"
+        )
+
+
+def show_challenges(chat_id, user_id, message_id, period=None):
+    alliance = get_user_alliance(user_id)
+    if not alliance:
+        edit_or_send(chat_id, message_id, "شما عضو هیچ اتحادی نیستید.", inline([[btn("بازگشت", "alliance")]]))
+        return
+    challenges = current_challenges(alliance["id"], period)
+    lines = [
+        f"🏆 چالش‌های اتحاد «{alliance['name']}»",
+        f"سطح اتحاد: {alliance['level']} | XP: {money(alliance['xp'])}",
+        "",
+    ]
+    rows = [
+        [btn("📅 روزانه", "alliance_challenges_daily"), btn("🗓 هفتگی", "alliance_challenges_weekly")],
+    ]
+    for item in challenges:
+        period_name = "روزانه" if item["period"] == "daily" else "هفتگی"
+        lines.extend([
+            f"{'✅' if item['status']=='completed' else '🔹'} {item['title']} ({period_name})",
+            f"پیشرفت: {item['progress']} از {item['target']} | پاداش: {money(item['xp_reward'])} XP",
+            "",
+        ])
+        rows.append([btn("مشاهده چالش", f"alliance_challenge_{item['id']}")])
+    rows.extend([[btn("🔙 بازگشت", "alliance_my")]])
+    edit_or_send(chat_id, message_id, "\n".join(lines), inline(rows))
+
+
+def show_challenge_detail(chat_id, user_id, message_id, challenge_id):
+    alliance = get_user_alliance(user_id)
+    if not alliance:
+        return
+    items = current_challenges(alliance["id"])
+    challenge = next((x for x in items if x["id"] == challenge_id), None)
+    if not challenge:
+        edit_or_send(chat_id, message_id, "این چالش دیگر فعال نیست.", inline([[btn("چالش‌ها", "alliance_challenges")]]))
+        return
+    participant = challenge_participant(challenge_id, user_id)
+    participants_conn = database.get_connection()
+    try:
+        people = participants_conn.execute("""
+            SELECT user_id, contribution FROM alliance_challenge_participants
+            WHERE challenge_id=? ORDER BY contribution DESC
+        """, (challenge_id,)).fetchall()
+    finally:
+        participants_conn.close()
+    lines = [
+        f"🏆 {challenge['title']}",
+        "",
+        challenge["description"],
+        "",
+        f"📊 پیشرفت اتحاد: {challenge['progress']} از {challenge['target']}",
+        f"✨ XP اتحاد: {money(challenge['xp_reward'])}",
+        f"💰 پاداش فردی مشارکت‌کنندگان: {money(challenge['money_reward'])} به نسبت مشارکت",
+        "",
+        f"👥 شروع‌کنندگان: {len(people)} نفر",
+    ]
+    for member_id, contribution in people[:10]:
+        lines.append(f"• {user_label(member_id)}: {contribution}")
+    rows = []
+    if challenge["status"] == "completed":
+        lines.append("\n✅ این چالش تکمیل شده است.")
+    elif participant:
+        lines.append(f"\n🟢 شما این چالش را شروع کرده‌اید؛ مشارکت شما: {participant[1]}")
+        rows.append([btn("🔄 به‌روزرسانی پیشرفت", f"alliance_challenge_{challenge_id}")])
+    else:
+        rows.append([btn("▶️ شروع چالش", f"alliance_ch_start_{challenge_id}")])
+    rows.append([btn("🔙 بازگشت به چالش‌ها", "alliance_challenges")])
+    edit_or_send(chat_id, message_id, "\n".join(lines), inline(rows))
+
+
+def list_alliances(page=0, per_page=6):
+    conn = database.get_connection()
+    try:
+        total = conn.execute("SELECT COUNT(*) FROM alliances WHERE status='active'").fetchone()[0]
+        rows = conn.execute("""
+            SELECT a.id, a.name, a.tag, a.leader_id, a.xp, a.join_mode,
+                   (SELECT COUNT(*) FROM alliance_members m WHERE m.alliance_id=a.id)
+            FROM alliances a WHERE a.status='active'
+            ORDER BY a.xp DESC, a.created_at ASC LIMIT ? OFFSET ?
+        """, (per_page, page * per_page)).fetchall()
+        items = []
+        for r in rows:
+            level, _, _ = level_info(r[4])
+            items.append({
+                "id": r[0], "name": r[1], "tag": r[2], "leader_id": r[3],
+                "xp": r[4], "level": level, "join_mode": r[5], "members": r[6],
+                "capacity": capacity_for_level(level),
+            })
+        return items, total
+    finally:
+        conn.close()
+
+
+def alliance_menu_keyboard(alliance=None):
+    if alliance:
+        rows = [
+            [btn("🤝 پروفایل اتحاد من", "alliance_my")],
+            [btn("🏆 چالش‌های اتحاد", "alliance_challenges")],
+            [btn("💰 خزانه", "alliance_treasury"), btn("📦 انبار", "alliance_warehouse")],
+            [btn("👥 اعضا و مدیریت", "alliance_manage")],
+            [btn("🔎 اتحادهای دیگر", "alliance_list_0")],
+        ]
+        if alliance["role"] in ("leader", "deputy"):
+            rows.insert(3, [btn("🛒 فروشگاه اتحاد", "alliance_shop")])
+    else:
+        rows = [
+            [btn("🏰 ساخت اتحاد", "alliance_create")],
+            [btn("🔎 مشاهده اتحادها", "alliance_list_0")],
+        ]
+    rows.append([btn("🔙 بازگشت به منوی اصلی", "back_main_menu")])
+    return inline(rows)
+
+
+def show_alliance_menu(chat_id, user_id, message_id=None):
+    alliance = get_user_alliance(user_id)
+    if alliance:
+        body = (
+            f"🏰 منوی اتحاد\n\n"
+            f"اتحاد: {alliance['name']}\n"
+            f"👤 نقش شما: {role_name(alliance['role'])}\n"
+            f"⭐ سطح: {alliance['level']} | 👥 ظرفیت: {member_count(alliance['id'])}/{alliance['capacity']}\n"
+            f"✨ XP: {money(alliance['xp'])}\n\nگزینه موردنظر را انتخاب کنید:"
+        )
+    else:
+        body = "🏰 منوی اتحادها\n\nشما عضو هیچ اتحادی نیستید. می‌توانید اتحاد بسازید یا پروفایل اتحادهای موجود را ببینید."
+    edit_or_send(chat_id, message_id, body, alliance_menu_keyboard(alliance))
+
+
+def role_name(role):
+    return {"leader": "👑 مالک اتحاد", "deputy": "🛡️ نایب‌سالار", "member": "👤 عضو عادی"}.get(role, "👤 عضو")
+
+
+def profile_text(alliance):
+    members = member_count(alliance["id"])
+    tag = f"#{alliance['tag']}" if alliance.get("tag") else "بدون تگ"
+    join_text = "عضویت آزاد" if alliance["join_mode"] == "open" else "عضویت با تأیید مالک"
+    level, progress, needed = level_info(alliance["xp"])
+    xp_line = f"✨ XP: {money(alliance['xp'])}"
+    if level < MAX_LEVEL:
+        xp_line += f" ({money(progress)} از {money(needed)} تا سطح بعدی)"
+    return (
+        f"🏰 {alliance['name']}\n"
+        f"🏷 {tag}\n"
+        f"👑 مالک: {user_label(alliance['leader_id'])}\n"
+        f"⭐ سطح اتحاد: {level}/100\n"
+        f"👥 اعضا: {members}/{capacity_for_level(level)}\n"
+        f"{xp_line}\n"
+        f"🔐 وضعیت عضویت: {join_text}\n\n"
+        f"📜 توضیحات:\n{alliance.get('description') or 'توضیحی ثبت نشده است.'}"
+    )
+
+
+def show_profile(chat_id, user_id, message_id, alliance_id, show_join=True, custom_rows=None):
+    alliance = get_alliance(alliance_id)
+    if not alliance:
+        edit_or_send(chat_id, message_id, "این اتحاد وجود ندارد.", inline([[btn("بازگشت", "alliance_list_0")]]))
+        return
+    current = get_user_alliance(user_id)
+    rows = []
+    if custom_rows is not None:
+        rows = custom_rows
+    else:
+        if current and current["id"] == alliance_id:
+            rows.append([btn("⚙️ تنظیم پروفایل اتحاد", "alliance_profile_settings")])
+            rows.append([btn("🏆 چالش‌ها", "alliance_challenges")])
+        elif current is None and show_join:
+            conn = database.get_connection()
+            try:
+                pending = conn.execute("SELECT 1 FROM alliance_requests WHERE alliance_id=? AND user_id=?", (alliance_id, user_id)).fetchone()
+            finally:
+                conn.close()
+            if pending:
+                rows.append([btn("⏳ درخواست شما در انتظار بررسی است", "alliance_noop")])
+            else:
+                rows.append([btn("🤝 درخواست عضویت", f"alliance_join_{alliance_id}")])
+        rows.append([btn("👥 مشاهده اعضا", f"alliance_public_members_{alliance_id}")])
+        rows.append([btn("🔙 بازگشت", "alliance_list_0")])
+    markup = inline(rows)
+    caption = profile_text(alliance)
+    if alliance.get("photo_file_id") and send_photo:
+        try:
+            sent = send_photo(chat_id, alliance["photo_file_id"], caption, markup)
+            new_message_id = sent_id(sent)
+            if new_message_id:
+                profile_photo_messages.add(new_message_id)
+                if message_id is not None:
+                    try:
+                        if delete_message:
+                            delete_message(chat_id, message_id)
+                        profile_photo_messages.discard(message_id)
+                    except Exception as error:
+                        print(f"Alliance Previous Message Delete Error: {error}")
+                return
+            print("Alliance Profile Photo Error: sendPhoto returned no message_id")
+        except Exception as error:
+            print(f"Alliance Profile Photo Error: {error}")
+    edit_or_send(chat_id, message_id, caption, markup)
+
+
+def show_alliance_list(chat_id, user_id, message_id, page=0):
+    items, total = list_alliances(page)
+    if not items:
+        edit_or_send(chat_id, message_id, "هنوز اتحادی ساخته نشده است.", inline([[btn("ساخت اتحاد", "alliance_create")], [btn("بازگشت", "alliance")]]))
+        return
+    lines = ["🔎 فهرست اتحادها", ""]
+    rows = []
+    for item in items:
+        mode = "آزاد" if item["join_mode"] == "open" else "با تأیید"
+        lines.append(
+            f"🏰 {item['name']} | سطح {item['level']}\n"
+            f"👥 {item['members']}/{item['capacity']} | عضویت: {mode}\n"
+        )
+        rows.append([btn(f"مشاهده {item['name']}", f"alliance_view_{item['id']}")])
+    nav = []
+    if page > 0:
+        nav.append(btn("⬅️ قبلی", f"alliance_list_{page-1}"))
+    if (page + 1) * 6 < total:
+        nav.append(btn("بعدی ➡️", f"alliance_list_{page+1}"))
+    if nav:
+        rows.append(nav)
+    rows.append([btn("🔙 بازگشت", "alliance")])
+    edit_or_send(chat_id, message_id, "\n".join(lines), inline(rows))
+
+
+def show_my_alliance(chat_id, user_id, message_id):
+    alliance = get_user_alliance(user_id)
+    if not alliance:
+        show_alliance_menu(chat_id, user_id, message_id)
+        return
+    # پروفایل شخصی هم دقیقاً با یک پیام عکس + کپشن نمایش داده می‌شود.
+    rows = [
+        [btn("🏆 چالش‌های اتحاد", "alliance_challenges")],
+        [btn("👥 اعضا و مدیریت", "alliance_manage")],
+        [btn("💰 خزانه", "alliance_treasury"), btn("📦 انبار", "alliance_warehouse")],
+        [btn("🔙 منوی اتحاد", "alliance")],
+    ]
+    if alliance["role"] == "leader":
+        rows.insert(1, [btn("⚙️ تنظیمات پروفایل", "alliance_profile_settings")])
+    show_profile(chat_id, user_id, message_id, alliance["id"], show_join=False, custom_rows=rows)
+
+
+def show_members(chat_id, user_id, message_id, alliance_id, manage=False):
+    alliance = get_alliance(alliance_id)
+    if not alliance:
+        return
+    members = get_members(alliance_id)
+    lines = [f"👥 اعضای اتحاد «{alliance['name']}»", ""]
+    rows = []
+    for member in members:
+        lines.append(f"{role_name(member['role'])}: {member['country'] or user_label(member['user_id'])}")
+        if manage and user_id != member["user_id"]:
+            if is_leader(user_id) or (get_user_alliance(user_id) and get_user_alliance(user_id)["role"] == "deputy" and member["role"] == "member"):
+                rows.append([btn(f"مدیریت {member['country'] or member['user_id']}", f"alliance_member_{member['user_id']}")])
+    rows.append([btn("🔙 بازگشت", "alliance_manage" if manage else "alliance_my")])
+    edit_or_send(chat_id, message_id, "\n".join(lines), inline(rows))
+
+
+def show_manage(chat_id, user_id, message_id):
+    alliance = get_user_alliance(user_id)
+    if not alliance:
+        edit_or_send(chat_id, message_id, "شما عضو هیچ اتحادی نیستید.", inline([[btn("بازگشت", "alliance")]]))
+        return
+    members = get_members(alliance["id"])
+    lines = [
+        f"👥 مدیریت اتحاد «{alliance['name']}»",
+        f"نقش شما: {role_name(alliance['role'])}",
+        "",
+    ]
+    rows = []
+    if alliance["role"] == "leader":
+        rows.append([btn("📥 درخواست‌های عضویت", "alliance_requests")])
+        rows.append([btn("👑 انتقال مالکیت", "alliance_transfer_list")])
+        rows.append([btn("🔐 تغییر روش عضویت", "alliance_toggle_join")])
+        if member_count(alliance["id"]) == 1:
+            rows.append([btn("🗑 انحلال اتحاد", "alliance_disband_ask")])
+    for member in members:
+        lines.append(f"• {role_name(member['role'])} — {member['country'] or user_label(member['user_id'])}")
+        if member["user_id"] == user_id:
+            continue
+        if alliance["role"] == "leader" or (alliance["role"] == "deputy" and member["role"] == "member"):
+            rows.append([btn(f"مدیریت {member['country'] or member['user_id']}", f"alliance_member_{member['user_id']}")])
+    rows.extend([
+        [btn("⚙️ تنظیم پروفایل", "alliance_profile_settings")] if alliance["role"] == "leader" else [],
+        [btn("🚪 خروج از اتحاد", "alliance_leave_ask")],
+        [btn("🔙 بازگشت", "alliance_my")],
+    ])
+    rows = [r for r in rows if r]
+    edit_or_send(chat_id, message_id, "\n".join(lines), inline(rows))
+
+
+def show_member_management(chat_id, user_id, message_id, target_id):
+    alliance = get_user_alliance(user_id)
+    if not alliance:
+        return
+    members = get_members(alliance["id"])
+    target = next((m for m in members if m["user_id"] == target_id), None)
+    if not target:
+        edit_or_send(chat_id, message_id, "این عضو دیگر در اتحاد نیست.", inline([[btn("بازگشت", "alliance_manage")]]))
+        return
+    if target_id == alliance["leader_id"]:
+        edit_or_send(chat_id, message_id, "مدیریت مالک اتحاد از این بخش ممکن نیست.", inline([[btn("بازگشت", "alliance_manage")]]))
+        return
+    if alliance["role"] == "deputy" and target["role"] != "member":
+        edit_or_send(chat_id, message_id, "نایب‌سالار فقط می‌تواند اعضای عادی را اخراج کند.", inline([[btn("بازگشت", "alliance_manage")]]))
+        return
+    rows = []
+    if alliance["role"] == "leader":
+        if target["role"] == "member":
+            rows.append([btn("🛡️ ارتقا به نایب‌سالار", f"alliance_rank_deputy_{target_id}")])
+        elif target["role"] == "deputy":
+            rows.append([btn("⬇️ تنزل به عضو عادی", f"alliance_rank_member_{target_id}")])
+        rows.append([btn("👑 انتقال مالکیت به این عضو", f"alliance_transfer_{target_id}")])
+    rows.append([btn("🚫 اخراج عضو", f"alliance_kick_{target_id}")])
+    rows.append([btn("🔙 بازگشت", "alliance_manage")])
+    edit_or_send(
+        chat_id, message_id,
+        f"مدیریت عضو:\n{user_label(target_id)}\nنقش فعلی: {role_name(target['role'])}",
+        inline(rows)
+    )
+
+
+def show_profile_settings(chat_id, user_id, message_id):
+    if not is_leader(user_id):
+        edit_or_send(chat_id, message_id, "فقط مالک اتحاد می‌تواند پروفایل را تغییر دهد.", inline([[btn("بازگشت", "alliance_my")]]))
+        return
+    alliance = get_user_alliance(user_id)
+    mode = "آزاد" if alliance["join_mode"] == "open" else "با تأیید مالک"
+    rows = [
+        [btn("✏️ تغییر نام اتحاد", "alliance_profile_name")],
+        [btn("📝 تغییر توضیحات", "alliance_profile_description")],
+        [btn("🖼 تغییر عکس اتحاد", "alliance_profile_photo")],
+        [btn("🗑 حذف عکس اتحاد", "alliance_profile_photo_remove")],
+        [btn(f"🔐 روش عضویت: {mode}", "alliance_toggle_join")],
+        [btn("🔙 بازگشت", "alliance_my")],
+    ]
+    edit_or_send(chat_id, message_id, "⚙️ تنظیمات پروفایل اتحاد\n\nمی‌توانید نام، توضیحات، عکس و روش عضویت را تغییر دهید.", inline(rows))
+
+
+def show_requests(chat_id, user_id, message_id):
+    alliance = get_user_alliance(user_id)
+    if not alliance or alliance["role"] != "leader":
+        edit_or_send(chat_id, message_id, "فقط مالک اتحاد می‌تواند درخواست‌ها را بررسی کند.", inline([[btn("بازگشت", "alliance_manage")]]))
+        return
+    conn = database.get_connection()
+    try:
+        rows = conn.execute("""
+            SELECT user_id FROM alliance_requests WHERE alliance_id=? ORDER BY created_at
+        """, (alliance["id"],)).fetchall()
+    finally:
+        conn.close()
+    if not rows:
+        edit_or_send(chat_id, message_id, "درخواست عضویت در انتظار وجود ندارد.", inline([[btn("بازگشت", "alliance_manage")]]))
+        return
+    buttons = []
+    lines = ["📥 درخواست‌های عضویت", ""]
+    for (member_id,) in rows:
+        lines.append(f"• {user_label(member_id)}")
+        buttons.append([btn(f"بررسی {user_label(member_id)}", f"alliance_request_view_{member_id}")])
+    buttons.append([btn("بازگشت", "alliance_manage")])
+    edit_or_send(chat_id, message_id, "\n".join(lines), inline(buttons))
+
+
+def show_request(chat_id, user_id, message_id, target_id):
+    alliance = get_user_alliance(user_id)
+    if not alliance or alliance["role"] != "leader":
+        return
+    conn = database.get_connection()
+    try:
+        exists = conn.execute("SELECT 1 FROM alliance_requests WHERE alliance_id=? AND user_id=?", (alliance["id"], target_id)).fetchone()
+    finally:
+        conn.close()
+    if not exists:
+        edit_or_send(chat_id, message_id, "این درخواست دیگر وجود ندارد.", inline([[btn("بازگشت", "alliance_requests")]]))
+        return
+    rows = [
+        [btn("✅ پذیرش درخواست", f"alliance_request_accept_{target_id}")],
+        [btn("❌ رد درخواست", f"alliance_request_reject_{target_id}")],
+        [btn("بازگشت", "alliance_requests")],
+    ]
+    edit_or_send(chat_id, message_id, f"درخواست عضویت {user_label(target_id)} را بررسی کنید.", inline(rows))
+
+
+def join_alliance(user_id, alliance_id):
+    database.get_or_create_user(user_id)
+    conn = database.get_connection()
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        current = conn.execute("""
+            SELECT a.name FROM alliance_members m JOIN alliances a ON a.id=m.alliance_id
+            WHERE m.user_id=? AND a.status='active' LIMIT 1
+        """, (user_id,)).fetchone()
+        if current:
+            conn.rollback()
+            return False, f"شما عضو اتحاد «{current[0]}» هستید."
+        alliance = conn.execute("""
+            SELECT id, name, leader_id, join_mode, xp FROM alliances
+            WHERE id=? AND status='active'
+        """, (alliance_id,)).fetchone()
+        if not alliance:
+            conn.rollback()
+            return False, "این اتحاد وجود ندارد."
+        level, _, _ = level_info(alliance[4])
+        cap = capacity_for_level(level)
+        count = conn.execute("SELECT COUNT(*) FROM alliance_members WHERE alliance_id=?", (alliance_id,)).fetchone()[0]
+        if count >= cap:
+            conn.rollback()
+            return False, "ظرفیت این اتحاد تکمیل شده است."
+        if alliance[3] == "open":
+            conn.execute("""
+                INSERT INTO alliance_members(alliance_id,user_id,role,joined_at)
+                VALUES(?,?, 'member',?)
+            """, (alliance_id, user_id, now()))
+            add_tx(conn, alliance_id, user_id, "join", note="عضویت آزاد")
+            conn.commit()
+            return True, ("joined", alliance[1])
+        conn.execute("""
+            INSERT OR REPLACE INTO alliance_requests(alliance_id,user_id,created_at)
+            VALUES(?,?,?)
+        """, (alliance_id, user_id, now()))
+        conn.commit()
+        if send_message:
+            send_message(alliance[2], f"📥 درخواست عضویت جدید\n\nکشور «{user_label(user_id)}» درخواست عضویت در اتحاد «{alliance[1]}» را ارسال کرده است.", inline([[btn("بررسی درخواست", "alliance_requests")]]))
+        return True, ("requested", alliance[1])
+    except Exception as error:
+        conn.rollback()
+        print(f"Alliance Join Error: {error}")
+        return False, "درخواست عضویت انجام نشد."
+    finally:
+        conn.close()
+
+
+def review_join_request(leader_id, target_id, accept):
+    alliance = get_user_alliance(leader_id)
+    if not alliance or alliance["role"] != "leader":
+        return False, "فقط مالک اتحاد می‌تواند درخواست را بررسی کند."
+    conn = database.get_connection()
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        exists = conn.execute("""
+            SELECT 1 FROM alliance_requests WHERE alliance_id=? AND user_id=?
+        """, (alliance["id"], target_id)).fetchone()
+        if not exists:
+            conn.rollback()
+            return False, "درخواست پیدا نشد."
+        if accept:
+            current = conn.execute("SELECT 1 FROM alliance_members WHERE user_id=?", (target_id,)).fetchone()
+            if current:
+                conn.execute("DELETE FROM alliance_requests WHERE alliance_id=? AND user_id=?", (alliance["id"], target_id))
+                conn.commit()
+                return False, "این بازیکن عضو اتحاد دیگری شده است."
+            count = conn.execute("SELECT COUNT(*) FROM alliance_members WHERE alliance_id=?", (alliance["id"],)).fetchone()[0]
+            if count >= alliance["capacity"]:
+                conn.rollback()
+                return False, "ظرفیت اتحاد تکمیل شده است."
+            conn.execute("INSERT INTO alliance_members(alliance_id,user_id,role,joined_at) VALUES(?,?, 'member',?)", (alliance["id"], target_id, now()))
+            add_tx(conn, alliance["id"], leader_id, "accept_request", note=str(target_id))
+        conn.execute("DELETE FROM alliance_requests WHERE alliance_id=? AND user_id=?", (alliance["id"], target_id))
+        conn.commit()
+        if send_message:
+            if accept:
+                send_message(target_id, f"✅ درخواست شما برای عضویت در اتحاد «{alliance['name']}» پذیرفته شد.")
+            else:
+                send_message(target_id, f"❌ درخواست عضویت شما در اتحاد «{alliance['name']}» رد شد.")
+        return True, "درخواست بررسی شد."
+    except Exception as error:
+        conn.rollback()
+        print(f"Alliance Request Review Error: {error}")
+        return False, "بررسی درخواست انجام نشد."
+    finally:
+        conn.close()
+
+
+def create_alliance(user_id, name, tag=None):
+    name = " ".join(str(name).strip().split())
+    tag = str(tag or "").strip().lstrip("#").replace(" ", "") or None
+    if not 3 <= len(name) <= 32:
+        return False, "نام اتحاد باید بین ۳ تا ۳۲ کاراکتر باشد."
+    if tag and (not 2 <= len(tag) <= 16 or not all(c.isalnum() or c == "_" for c in tag)):
+        return False, "تگ اتحاد نامعتبر است."
+    conn = database.get_connection()
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        member = conn.execute("SELECT 1 FROM alliance_members WHERE user_id=?", (user_id,)).fetchone()
+        if member:
+            conn.rollback()
+            return False, "شما از قبل عضو یک اتحاد هستید."
+        row = conn.execute("SELECT budget FROM users WHERE user_id=?", (user_id,)).fetchone()
+        if not row:
+            conn.rollback()
+            return False, "کاربر پیدا نشد."
+        if row[0] < ALLIANCE_CREATE_COST:
+            conn.rollback()
+            return False, f"بودجه کافی نیست.\nهزینه ساخت: {money(ALLIANCE_CREATE_COST)}\nبودجه شما: {money(row[0])}"
+        conn.execute("UPDATE users SET budget=budget-? WHERE user_id=? AND budget>=?", (ALLIANCE_CREATE_COST, user_id, ALLIANCE_CREATE_COST))
+        if conn.total_changes == 0:
+            conn.rollback()
+            return False, "پرداخت هزینه ساخت انجام نشد."
+        cur = conn.execute("""
+            INSERT INTO alliances(name,tag,leader_id,treasury,status,created_at,xp,description,join_mode)
+            VALUES(?,?,?,0,'active',?,0,'','approval')
+        """, (name, tag, user_id, now()))
+        alliance_id = cur.lastrowid
+        conn.execute("INSERT INTO alliance_members(alliance_id,user_id,role,joined_at) VALUES(?,?, 'leader',?)", (alliance_id, user_id, now()))
+        add_tx(conn, alliance_id, user_id, "create", amount=ALLIANCE_CREATE_COST, note="ساخت اتحاد")
+        conn.commit()
+        ensure_challenges(alliance_id)
+        return True, name
+    except Exception as error:
+        conn.rollback()
+        print(f"Alliance Create Error: {error}")
+        return False, "ساخت اتحاد انجام نشد؛ ممکن است نام یا تگ تکراری باشد."
+    finally:
+        conn.close()
+
+
+def leave_alliance(user_id):
+    alliance = get_user_alliance(user_id)
+    if not alliance:
+        return False, "شما عضو هیچ اتحادی نیستید."
+    if alliance["role"] == "leader":
+        return False, "مالک نمی‌تواند خارج شود؛ ابتدا مالکیت را منتقل کنید یا اتحاد را منحل کنید."
+    conn = database.get_connection()
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        conn.execute("DELETE FROM alliance_members WHERE alliance_id=? AND user_id=?", (alliance["id"], user_id))
+        if conn.total_changes == 0:
+            conn.rollback()
+            return False, "عضویت پیدا نشد."
+        add_tx(conn, alliance["id"], user_id, "leave", note="خروج از اتحاد")
+        conn.commit()
+        return True, alliance["name"]
+    except Exception as error:
+        conn.rollback()
+        print(f"Alliance Leave Error: {error}")
+        return False, "خروج از اتحاد انجام نشد."
+    finally:
+        conn.close()
+
+
+def disband_alliance(user_id):
+    alliance = get_user_alliance(user_id)
+    if not alliance or alliance["role"] != "leader":
+        return False, "فقط مالک می‌تواند اتحاد را منحل کند."
+    if member_count(alliance["id"]) > 1:
+        return False, "برای انحلال، ابتدا باید اعضای دیگر از اتحاد خارج شوند."
+    conn = database.get_connection()
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        conn.execute("UPDATE alliances SET status='disbanded' WHERE id=? AND status='active'", (alliance["id"],))
+        add_tx(conn, alliance["id"], user_id, "disband", amount=alliance["treasury"], note="انحلال اتحاد")
+        conn.execute("DELETE FROM alliance_members WHERE alliance_id=?", (alliance["id"],))
+        conn.commit()
+        return True, alliance["name"]
+    except Exception as error:
+        conn.rollback()
+        print(f"Alliance Disband Error: {error}")
+        return False, "انحلال اتحاد انجام نشد."
+    finally:
+        conn.close()
+
+
+def transfer_leadership(leader_id, new_leader_id):
+    alliance = get_user_alliance(leader_id)
+    if not alliance or alliance["role"] != "leader":
+        return False, "فقط مالک می‌تواند مالکیت را منتقل کند."
+    if leader_id == new_leader_id:
+        return False, "این بازیکن مالک فعلی است."
+    conn = database.get_connection()
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        target = conn.execute("SELECT role FROM alliance_members WHERE alliance_id=? AND user_id=?", (alliance["id"], new_leader_id)).fetchone()
+        if not target:
+            conn.rollback()
+            return False, "بازیکن انتخاب‌شده عضو اتحاد نیست."
+        conn.execute("UPDATE alliance_members SET role='member' WHERE alliance_id=? AND role='deputy'", (alliance["id"],))
+        conn.execute("UPDATE alliance_members SET role='deputy' WHERE alliance_id=? AND user_id=?", (alliance["id"], leader_id))
+        conn.execute("UPDATE alliance_members SET role='leader' WHERE alliance_id=? AND user_id=?", (alliance["id"], new_leader_id))
+        conn.execute("UPDATE alliances SET leader_id=? WHERE id=?", (new_leader_id, alliance["id"]))
+        add_tx(conn, alliance["id"], leader_id, "transfer_leader", note=str(new_leader_id))
+        conn.commit()
+        return True, alliance["name"]
+    except Exception as error:
+        conn.rollback()
+        print(f"Alliance Transfer Error: {error}")
+        return False, "انتقال مالکیت انجام نشد."
+    finally:
+        conn.close()
+
+
+def change_role(leader_id, target_id, role):
+    if role not in ("member", "deputy"):
+        return False, "رتبه انتخابی معتبر نیست."
+    alliance = get_user_alliance(leader_id)
+    if not alliance or alliance["role"] != "leader":
+        return False, "فقط مالک می‌تواند رتبه اعضا را تغییر دهد."
+    conn = database.get_connection()
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        target = conn.execute("SELECT role FROM alliance_members WHERE alliance_id=? AND user_id=?", (alliance["id"], target_id)).fetchone()
+        if not target or target_id == leader_id:
+            conn.rollback()
+            return False, "عضو انتخاب‌شده معتبر نیست."
+        if role == "deputy":
+            conn.execute("UPDATE alliance_members SET role='member' WHERE alliance_id=? AND role='deputy'", (alliance["id"],))
+        conn.execute("UPDATE alliance_members SET role=? WHERE alliance_id=? AND user_id=?", (role, alliance["id"], target_id))
+        add_tx(conn, alliance["id"], leader_id, "rank_change", note=f"{target_id}:{role}")
+        conn.commit()
+        return True, "رتبه عضو تغییر کرد."
+    except Exception as error:
+        conn.rollback()
+        print(f"Alliance Rank Error: {error}")
+        return False, "تغییر رتبه انجام نشد."
+    finally:
+        conn.close()
+
+
+def kick_member(actor_id, target_id, reason):
+    alliance = get_user_alliance(actor_id)
+    if not alliance or alliance["role"] not in ("leader", "deputy"):
+        return False, "شما اجازه اخراج عضو را ندارید."
+    if target_id == alliance["leader_id"] or target_id == actor_id:
+        return False, "این عضو قابل اخراج نیست."
+    conn = database.get_connection()
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute("SELECT role FROM alliance_members WHERE alliance_id=? AND user_id=?", (alliance["id"], target_id)).fetchone()
+        if not row:
+            conn.rollback()
+            return False, "این بازیکن دیگر عضو اتحاد نیست."
+        if alliance["role"] == "deputy" and row[0] != "member":
+            conn.rollback()
+            return False, "نایب‌سالار فقط می‌تواند عضو عادی را اخراج کند."
+        conn.execute("DELETE FROM alliance_members WHERE alliance_id=? AND user_id=?", (alliance["id"], target_id))
+        add_tx(conn, alliance["id"], actor_id, "kick", note=f"{target_id}|{reason}")
+        conn.commit()
+        if send_message:
+            send_message(target_id, f"🚫 شما از اتحاد «{alliance['name']}» اخراج شدید.\n\n📄 دلیل:\n{reason}\n\nدر صورت تمایل، می‌توانید دوباره درخواست عضویت ارسال کنید.")
+        return True, alliance["name"]
+    except Exception as error:
+        conn.rollback()
+        print(f"Alliance Kick Error: {error}")
+        return False, "اخراج عضو انجام نشد."
+    finally:
+        conn.close()
+
+
+def donate_to_treasury(user_id, amount):
+    if amount <= 0:
+        return False, "مبلغ نامعتبر است."
+    alliance = get_user_alliance(user_id)
+    if not alliance:
+        return False, "شما عضو اتحاد نیستید."
+    conn = database.get_connection()
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute("SELECT budget FROM users WHERE user_id=?", (user_id,)).fetchone()
+        if not row or row[0] < amount:
+            conn.rollback()
+            return False, "موجودی کشور شما کافی نیست."
+        changed = conn.execute("UPDATE users SET budget=budget-? WHERE user_id=? AND budget>=?", (amount, user_id, amount))
+        if changed.rowcount != 1:
+            conn.rollback()
+            return False, "کسر موجودی انجام نشد."
+        conn.execute("UPDATE alliances SET treasury=treasury+? WHERE id=? AND status='active'", (amount, alliance["id"]))
+        add_tx(conn, alliance["id"], user_id, "donate", amount=amount, note="کمک به خزانه")
+        conn.commit()
+        # طبق درخواست، کمک مالی اعضا برای سایر اعضا اعلان نمی‌شود.
+        return True, {"name": alliance["name"], "amount": amount}
+    except Exception as error:
+        conn.rollback()
+        print(f"Alliance Donate Error: {error}")
+        return False, "واریز به خزانه انجام نشد."
+    finally:
+        conn.close()
+
+
+def payout_from_treasury(actor_id, target_id, amount, all_members=False):
+    alliance = get_user_alliance(actor_id)
+    if not alliance or alliance["role"] not in ("leader", "deputy"):
+        return False, "فقط مالک یا نایب‌سالار می‌تواند از خزانه پرداخت کند."
+    if amount <= 0:
+        return False, "مبلغ باید بیشتر از صفر باشد."
+    conn = database.get_connection()
+    recipients = []
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        if all_members:
+            recipients = [r[0] for r in conn.execute("SELECT user_id FROM alliance_members WHERE alliance_id=? ORDER BY joined_at", (alliance["id"],)).fetchall()]
+        else:
+            exists = conn.execute("SELECT 1 FROM alliance_members WHERE alliance_id=? AND user_id=?", (alliance["id"], target_id)).fetchone()
+            if not exists:
+                conn.rollback()
+                return False, "کشور انتخاب‌شده عضو اتحاد نیست."
+            recipients = [target_id]
+        total = amount * len(recipients)
+        row = conn.execute("SELECT treasury FROM alliances WHERE id=? AND status='active'", (alliance["id"],)).fetchone()
+        if not row or row[0] < total:
+            conn.rollback()
+            return False, f"موجودی خزانه کافی نیست.\nهزینه کل: {money(total)}\nموجودی خزانه: {money(row[0] if row else 0)}"
+        changed = conn.execute("UPDATE alliances SET treasury=treasury-? WHERE id=? AND treasury>=?", (total, alliance["id"], total))
+        if changed.rowcount != 1:
+            conn.rollback()
+            return False, "پرداخت از خزانه انجام نشد."
+        for recipient in recipients:
+            conn.execute("UPDATE users SET budget=budget+? WHERE user_id=?", (amount, recipient))
+        add_tx(conn, alliance["id"], actor_id, "treasury_payout_all" if all_members else "treasury_payout", amount=total, note=f"per_member={amount};recipients={','.join(map(str, recipients))}")
+        conn.commit()
+    except Exception as error:
+        conn.rollback()
+        print(f"Alliance Payout Error: {error}")
+        return False, "پرداخت از خزانه انجام نشد."
+    finally:
+        conn.close()
+    actor_role = "مالک" if alliance["role"] == "leader" else "نایب‌سالار"
+    for recipient in recipients:
+        if send_message:
+            try:
+                if all_members:
+                    send_message(recipient, f"💰 پرداخت از خزانه اتحاد\n\n{actor_role} اتحاد «{alliance['name']}» از خزانه به شما مبلغ {money(amount)} دلار پرداخت کرد.")
+                else:
+                    send_message(recipient, f"💰 پرداخت از خزانه اتحاد\n\n{actor_role} اتحاد «{alliance['name']}» به کشور شما مبلغ {money(amount)} دلار پرداخت کرد.")
+            except Exception as error:
+                print(f"Alliance Payout Notify Error: {error}")
+    return True, {"name": alliance["name"], "amount": amount, "count": len(recipients), "total": total}
+
+
+def buy_alliance_item(user_id, item_id, quantity):
+    if quantity <= 0 or quantity > 100000:
+        return False, "تعداد واردشده معتبر نیست."
+    alliance = get_user_alliance(user_id)
+    if not alliance or alliance["role"] not in ("leader", "deputy"):
+        return False, "فقط مالک یا نایب‌سالار می‌تواند از خزانه خرید کند."
+    item = safe_shop_item(item_id)
+    if not item:
+        return False, "این کالا در فهرست خرید مجاز اتحاد وجود ندارد."
+    cost = int(item["price"]) * int(quantity)
+    if cost <= 0:
+        return False, "قیمت کالا معتبر نیست."
+    conn = database.get_connection()
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute("SELECT treasury FROM alliances WHERE id=? AND status='active'", (alliance["id"],)).fetchone()
+        if not row or row[0] < cost:
+            conn.rollback()
+            return False, f"موجودی خزانه کافی نیست.\nهزینه: {money(cost)}\nخزانه: {money(row[0] if row else 0)}"
+        changed = conn.execute("UPDATE alliances SET treasury=treasury-? WHERE id=? AND treasury>=?", (cost, alliance["id"], cost))
+        if changed.rowcount != 1:
+            conn.rollback()
+            return False, "خرید انجام نشد."
+        conn.execute("""
+            INSERT INTO alliance_warehouse(alliance_id,item_id,quantity)
+            VALUES(?,?,?)
+            ON CONFLICT(alliance_id,item_id) DO UPDATE SET quantity=quantity+excluded.quantity
+        """, (alliance["id"], item_id, quantity))
+        add_tx(conn, alliance["id"], user_id, "shop_buy", amount=cost, item_id=item_id, quantity=quantity, note="خرید از فروشگاه اصلی بازی")
+        conn.commit()
+        return True, {"name": item["name"], "quantity": quantity, "cost": cost}
+    except Exception as error:
+        conn.rollback()
+        print(f"Alliance Shop Buy Error: {error}")
+        return False, "خرید انجام نشد."
+    finally:
+        conn.close()
+
+
+def distribute_items(actor_id, item_id, quantity, target_id=None):
+    alliance = get_user_alliance(actor_id)
+    if not alliance or alliance["role"] not in ("leader", "deputy"):
+        return False, "فقط مالک یا نایب‌سالار می‌تواند تجهیزات انبار را توزیع کند."
+    if quantity <= 0:
+        return False, "تعداد باید بیشتر از صفر باشد."
+    if not safe_shop_item(item_id):
+        return False, "توزیع این کالا از طریق اتحاد مجاز نیست."
+    conn = database.get_connection()
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        members = [r[0] for r in conn.execute("SELECT user_id FROM alliance_members WHERE alliance_id=? ORDER BY joined_at", (alliance["id"],)).fetchall()]
+        if target_id is not None:
+            if target_id not in members:
+                conn.rollback()
+                return False, "کشور انتخاب‌شده عضو اتحاد نیست."
+            shares = {target_id: quantity}
+        else:
+            shares = {}
+            base, remainder = divmod(quantity, len(members))
+            for index, member_id in enumerate(members):
+                shares[member_id] = base + (1 if index < remainder else 0)
+        row = conn.execute("SELECT quantity FROM alliance_warehouse WHERE alliance_id=? AND item_id=?", (alliance["id"], item_id)).fetchone()
+        available = row[0] if row else 0
+        if available < quantity:
+            conn.rollback()
+            return False, f"موجودی انبار کافی نیست.\nموجود: {money(available)}\nدرخواستی: {money(quantity)}"
+        changed = conn.execute("UPDATE alliance_warehouse SET quantity=quantity-? WHERE alliance_id=? AND item_id=? AND quantity>=?", (quantity, alliance["id"], item_id, quantity))
+        if changed.rowcount != 1:
+            conn.rollback()
+            return False, "کاهش موجودی انبار انجام نشد."
+        for member_id, share in shares.items():
+            if share > 0:
+                conn.execute("""
+                    INSERT INTO inventory(user_id,item_id,quantity) VALUES(?,?,?)
+                    ON CONFLICT(user_id,item_id) DO UPDATE SET quantity=quantity+excluded.quantity
+                """, (member_id, item_id, share))
+        conn.execute("DELETE FROM alliance_warehouse WHERE alliance_id=? AND item_id=? AND quantity<=0", (alliance["id"], item_id))
+        add_tx(conn, alliance["id"], actor_id, "distribute", item_id=item_id, quantity=quantity, note=f"target={target_id or 'all'}")
+        conn.commit()
+        return True, shares
+    except Exception as error:
+        conn.rollback()
+        print(f"Alliance Distribute Error: {error}")
+        return False, "توزیع تجهیزات انجام نشد."
+    finally:
+        conn.close()
+
+
+def show_treasury(chat_id, user_id, message_id):
+    alliance = get_user_alliance(user_id)
+    if not alliance:
+        edit_or_send(chat_id, message_id, "شما عضو هیچ اتحادی نیستید.", inline([[btn("بازگشت", "alliance")]]))
+        return
+    rows = [
+        [btn("💸 کمک به خزانه", "alliance_donate")],
+        [btn("📜 تاریخچه تراکنش‌ها", "alliance_history")],
+    ]
+    if alliance["role"] in ("leader", "deputy"):
+        rows.extend([
+            [btn("🎁 پرداخت به اعضا از خزانه", "alliance_payout")],
+            [btn("🛒 خرید از فروشگاه بازی", "alliance_shop")],
+        ])
+    rows.append([btn("🔙 بازگشت", "alliance_my")])
+    edit_or_send(chat_id, message_id, f"💰 خزانه اتحاد «{alliance['name']}»\n\nموجودی: {money(alliance['treasury'])} دلار\n\nکمک اعضا محرمانه می‌ماند و برای دیگر اعضا اعلان ارسال نمی‌شود.", inline(rows))
+
+
+def show_history(chat_id, user_id, message_id):
+    alliance = get_user_alliance(user_id)
+    if not alliance:
+        return
+    conn = database.get_connection()
+    try:
+        rows = conn.execute("""
+            SELECT tx_type, amount, item_id, quantity, note, created_at
+            FROM alliance_transactions WHERE alliance_id=?
+            ORDER BY id DESC LIMIT 15
+        """, (alliance["id"],)).fetchall()
+    finally:
+        conn.close()
+    labels = {
+        "create": "ساخت اتحاد", "donate": "کمک به خزانه", "shop_buy": "خرید فروشگاه",
+        "distribute": "توزیع تجهیزات", "treasury_payout": "پرداخت خزانه",
+        "treasury_payout_all": "پرداخت به همه اعضا", "kick": "اخراج عضو",
+        "rank_change": "تغییر رتبه", "transfer_leader": "انتقال مالکیت",
+        "join": "عضویت", "leave": "خروج", "accept_request": "پذیرش درخواست",
+    }
+    lines = ["📜 تاریخچه خزانه و مدیریت", ""]
+    for tx_type, amount, item_id, quantity, note, created_at in rows:
+        date = datetime.fromtimestamp(created_at, TEHRAN).strftime("%Y/%m/%d %H:%M")
+        extra = f" | {item_name(item_id)} × {quantity}" if item_id else ""
+        lines.append(f"• {labels.get(tx_type, tx_type)} | {money(amount)}{extra}\n  {date}")
+    edit_or_send(chat_id, message_id, "\n".join(lines), inline([[btn("بازگشت", "alliance_treasury")]]))
+
+
+def show_warehouse(chat_id, user_id, message_id):
+    alliance = get_user_alliance(user_id)
+    if not alliance:
+        return
+    stock = warehouse(alliance["id"])
+    rows = []
+    for item_id, quantity in stock.items():
+        rows.append([btn(f"{item_name(item_id)} × {quantity}", f"alliance_wh_item_{item_id}")])
+    if not stock:
+        body = "📦 انبار اتحاد خالی است."
+    else:
+        body = f"📦 انبار اتحاد «{alliance['name']}»\n\n{warehouse_text(alliance['id'])}"
+    rows.append([btn("🛒 خرید از فروشگاه بازی", "alliance_shop")]) if alliance["role"] in ("leader", "deputy") else None
+    rows.append([btn("🔙 بازگشت", "alliance_my")])
+    edit_or_send(chat_id, message_id, body, inline(rows))
+
+
+def show_shop_categories(chat_id, user_id, message_id):
+    if not can_manage(user_id):
+        edit_or_send(chat_id, message_id, "فقط مالک یا نایب‌سالار می‌تواند از خزانه خرید کند.", inline([[btn("بازگشت", "alliance_treasury")]]))
+        return
+    rows = []
+    for category in ("civilian", "mines"):
+        items = shop.SHOP_ITEMS.get(category, [])
+        if items:
+            rows.append([btn(shop.CATEGORY_NAMES.get(category, category), f"alliance_shop_cat_{category}")])
+    rows.append([btn("📦 مشاهده انبار", "alliance_warehouse")])
+    rows.append([btn("🔙 بازگشت", "alliance_treasury")])
+    alliance = get_user_alliance(user_id)
+    edit_or_send(chat_id, message_id, f"🛒 فروشگاه اتحاد\n\nخریدها از موجودی خزانه انجام می‌شوند.\n💰 موجودی خزانه: {money(alliance['treasury'])}", inline(rows))
+
+
+def show_shop_category(chat_id, user_id, message_id, category):
+    if not can_manage(user_id) or category not in ("civilian", "mines"):
+        return
+    rows = []
+    for item in shop.SHOP_ITEMS[category]:
+        rows.append([btn(f"{item['name']} | {money(item['price'])}", f"alliance_shop_item_{item['id']}")])
+    rows.append([btn("🔙 دسته‌بندی‌ها", "alliance_shop")])
+    edit_or_send(chat_id, message_id, f"🛒 {shop.CATEGORY_NAMES.get(category, category)}\n\nکالای موردنظر را انتخاب کنید:", inline(rows))
+
+
+def show_shop_item(chat_id, user_id, message_id, item_id):
+    if not can_manage(user_id):
+        return
+    item = shop.find_item(item_id)
+    if not safe_shop_item(item_id):
+        edit_or_send(chat_id, message_id, "این کالا در بخش خرید امن اتحاد قابل استفاده نیست.", inline([[btn("بازگشت", "alliance_shop")]]))
+        return
+    if not item:
+        edit_or_send(chat_id, message_id, "کالا پیدا نشد.", inline([[btn("بازگشت", "alliance_shop")]]))
+        return
+    rows = [
+        [btn("خرید ۱ عدد", f"alliance_shop_buy_{item_id}_1"), btn("خرید ۵ عدد", f"alliance_shop_buy_{item_id}_5")],
+        [btn("خرید ۱۰ عدد", f"alliance_shop_buy_{item_id}_10"), btn("تعداد دلخواه", f"alliance_shop_custom_{item_id}")],
+        [btn("🔙 بازگشت", "alliance_shop")],
+    ]
+    alliance = get_user_alliance(user_id)
+    edit_or_send(chat_id, message_id, f"{item['name']}\n\nقیمت واحد: {money(item['price'])} دلار\nموجودی خزانه: {money(alliance['treasury'])}\n\nپس از خرید، کالا وارد انبار اتحاد می‌شود.", inline(rows))
+
+
+def show_warehouse_item(chat_id, user_id, message_id, item_id):
+    alliance = get_user_alliance(user_id)
+    if not alliance:
+        return
+    qty = warehouse(alliance["id"]).get(item_id, 0)
+    rows = []
+    if can_manage(user_id) and qty > 0 and safe_shop_item(item_id):
+        rows.append([btn("🎁 توزیع بین همه اعضا", f"alliance_distribute_all_{item_id}")])
+        rows.append([btn("👤 انتخاب یک عضو", f"alliance_distribute_one_{item_id}")])
+    rows.append([btn("🔙 بازگشت", "alliance_warehouse")])
+    edit_or_send(chat_id, message_id, f"📦 {item_name(item_id)}\n\nموجودی انبار: {money(qty)}", inline(rows))
+
+
+def show_payout_targets(chat_id, user_id, message_id):
+    alliance = get_user_alliance(user_id)
+    if not alliance or alliance["role"] not in ("leader", "deputy"):
+        return
+    rows = [[btn("👥 پرداخت به تمام اعضا", "alliance_payout_all")]]
+    for member in get_members(alliance["id"]):
+        rows.append([btn(f"🌍 {member['country'] or user_label(member['user_id'])}", f"alliance_payout_member_{member['user_id']}")])
+    rows.append([btn("🔙 بازگشت", "alliance_treasury")])
+    edit_or_send(chat_id, message_id, "🎁 دریافت‌کننده کمک مالی از خزانه را انتخاب کنید.\n\nدر حالت پرداخت به همه، مبلغ واردشده به هر عضو پرداخت می‌شود.", inline(rows))
+
+
+def show_requests_and_members(chat_id, user_id, message_id):
+    show_manage(chat_id, user_id, message_id)
+
+
+def start_create(chat_id, user_id, message_id):
+    if get_user_alliance(user_id):
+        edit_or_send(chat_id, message_id, "شما از قبل عضو یک اتحاد هستید.", inline([[btn("بازگشت", "alliance")]]))
+        return
+    sent = prompt(chat_id, "🏰 نام اتحاد را ارسال کنید (۳ تا ۳۲ کاراکتر):", "نام اتحاد")
+    set_waiting(user_id, "create_name", sent_id(sent) or message_id)
+
+
+def show_create_confirmation(chat_id, user_id, message_id, name, tag):
+    user = database.get_or_create_user(user_id)
+    body = (
+        "🏰 تأیید ساخت اتحاد\n\n"
+        f"نام: {name}\n"
+        f"تگ: {('#' + tag) if tag else 'بدون تگ'}\n"
+        f"هزینه: {money(ALLIANCE_CREATE_COST)} دلار\n"
+        f"بودجه شما: {money(user['budget'])} دلار\n\n"
+        "ساخت اتحاد را تأیید می‌کنید؟"
+    )
+    set_waiting(user_id, "create_confirm", message_id, {"name": name, "tag": tag})
+    edit_or_send(chat_id, message_id, body, inline([[btn("✅ تأیید ساخت", "alliance_create_confirm"), btn("❌ لغو", "alliance_cancel")]]))
+
+
+def handle_waiting_text(chat_id, user_id, text, message_id=None):
+    session = waiting.get(user_id)
+    if not session:
+        return False
+    action = session["action"]
+    extra = session.get("extra") or {}
+    old_message_id = session.get("message_id") or message_id
+    if is_cancel(text):
+        clear_waiting(user_id)
+        show_alliance_menu(chat_id, user_id, old_message_id)
+        return True
+
+    if action == "create_name":
+        name = " ".join(str(text).strip().split())
+        if not 3 <= len(name) <= 32:
+            sent = prompt(chat_id, "❌ نام باید بین ۳ تا ۳۲ کاراکتر باشد. دوباره ارسال کنید:", "نام اتحاد")
+            set_waiting(user_id, action, sent_id(sent) or old_message_id)
+            return True
+        sent = prompt(chat_id, "🏷 تگ اتحاد را ارسال کنید؛ برای ساخت بدون تگ بنویسید «بدون تگ».", "تگ یا بدون تگ")
+        set_waiting(user_id, "create_tag", sent_id(sent) or old_message_id, {"name": name})
+        return True
+
+    if action == "create_tag":
+        tag = None if str(text).strip() in ("بدون تگ", "رد", "-") else str(text).strip().lstrip("#").replace(" ", "")
+        show_create_confirmation(chat_id, user_id, old_message_id, extra["name"], tag)
+        return True
+
+    if action == "donate":
+        amount = parse_positive_int(text)
+        if amount is None:
+            sent = prompt(chat_id, "❌ مبلغ معتبر نیست. مبلغ را به عدد وارد کنید:", "مبلغ")
+            set_waiting(user_id, action, sent_id(sent) or old_message_id)
+            return True
+        ok, result = donate_to_treasury(user_id, amount)
+        clear_waiting(user_id)
+        if ok:
+            edit_or_send(chat_id, old_message_id, f"✅ مبلغ {money(amount)} دلار به خزانه اتحاد واریز شد.\n\n🔕 هیچ اعلانی برای سایر اعضا ارسال نشد.", inline([[btn("خزانه", "alliance_treasury")]]))
+        else:
+            edit_or_send(chat_id, old_message_id, f"❌ {result}", inline([[btn("تلاش دوباره", "alliance_donate")], [btn("بازگشت", "alliance_treasury")]]))
+        return True
+
+    if action in ("profile_name", "profile_description"):
+        alliance = get_user_alliance(user_id)
+        if not alliance or alliance["role"] != "leader":
+            clear_waiting(user_id)
+            return True
+        value = " ".join(str(text).strip().split())
+        if action == "profile_name":
+            if not 3 <= len(value) <= 32:
+                sent = prompt(chat_id, "نام باید بین ۳ تا ۳۲ کاراکتر باشد. دوباره ارسال کنید:", "نام اتحاد")
+                set_waiting(user_id, action, sent_id(sent) or old_message_id)
+                return True
+            sql = "UPDATE alliances SET name=? WHERE id=?"
+        else:
+            if len(value) > 500:
+                sent = prompt(chat_id, "توضیحات حداکثر ۵۰۰ کاراکتر است. دوباره ارسال کنید:", "توضیحات")
+                set_waiting(user_id, action, sent_id(sent) or old_message_id)
+                return True
+            sql = "UPDATE alliances SET description=? WHERE id=?"
+        conn = database.get_connection()
+        try:
+            conn.execute(sql, (value, alliance["id"]))
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            edit_or_send(chat_id, old_message_id, "❌ ذخیره انجام نشد؛ ممکن است نام تکراری باشد.", inline([[btn("بازگشت", "alliance_profile_settings")]]))
+            return True
+        finally:
+            conn.close()
+        clear_waiting(user_id)
+        edit_or_send(chat_id, old_message_id, "✅ اطلاعات پروفایل اتحاد به‌روزرسانی شد.", inline([[btn("پروفایل", "alliance_my")]]))
+        return True
+
+    if action == "kick_reason":
+        reason = " ".join(str(text).strip().split())
+        if not 3 <= len(reason) <= 300:
+            sent = prompt(chat_id, "دلیل باید بین ۳ تا ۳۰۰ کاراکتر باشد. دوباره بنویسید:", "دلیل اخراج")
+            set_waiting(user_id, action, sent_id(sent) or old_message_id, extra)
+            return True
+        extra["reason"] = reason
+        set_waiting(user_id, "kick_confirm", old_message_id, extra)
+        edit_or_send(chat_id, old_message_id, f"⚠️ تأیید اخراج عضو\n\nعضو: {user_label(extra['target_id'])}\nدلیل: {reason}\n\nآیا اخراج انجام شود؟", inline([[btn("✅ تأیید اخراج", f"alliance_kick_confirm_{extra['target_id']}"), btn("لغو", "alliance_kick_cancel")]]))
+        return True
+
+    if action == "payout_amount":
+        amount = parse_positive_int(text)
+        if amount is None:
+            sent = prompt(chat_id, "مبلغ معتبر نیست؛ عددی بزرگ‌تر از صفر وارد کنید:", "مبلغ پرداخت")
+            set_waiting(user_id, action, sent_id(sent) or old_message_id, extra)
+            return True
+        extra["amount"] = amount
+        set_waiting(user_id, "payout_confirm", old_message_id, extra)
+        target_label = "تمام اعضا" if extra.get("all") else user_label(extra.get("target_id"))
+        count = member_count(get_user_alliance(user_id)["id"]) if extra.get("all") else 1
+        edit_or_send(chat_id, old_message_id, f"💰 تأیید پرداخت از خزانه\n\nدریافت‌کننده: {target_label}\nمبلغ برای هر کشور: {money(amount)}\nتعداد دریافت‌کنندگان: {count}\nهزینه کل: {money(amount*count)}\n\nپرداخت انجام شود؟", inline([[btn("✅ تأیید پرداخت", "alliance_payout_confirm"), btn("لغو", "alliance_payout_cancel")]]))
+        return True
+
+    if action == "shop_qty":
+        quantity = parse_positive_int(text)
+        if quantity is None:
+            sent = prompt(chat_id, "تعداد معتبر نیست. یک عدد بزرگ‌تر از صفر وارد کنید:", "تعداد")
+            set_waiting(user_id, action, sent_id(sent) or old_message_id, extra)
+            return True
+        ok, result = buy_alliance_item(user_id, extra["item_id"], quantity)
+        clear_waiting(user_id)
+        if ok:
+            edit_or_send(chat_id, old_message_id, f"✅ خرید انجام شد.\n{result['name']} × {result['quantity']}\nهزینه: {money(result['cost'])}\nکالا به انبار اتحاد اضافه شد.", inline([[btn("انبار اتحاد", "alliance_warehouse")], [btn("فروشگاه", "alliance_shop")]]))
+        else:
+            edit_or_send(chat_id, old_message_id, f"❌ {result}", inline([[btn("فروشگاه", "alliance_shop")]]))
+        return True
+
+    if action == "distribute_qty":
+        quantity = parse_positive_int(text)
+        if quantity is None:
+            sent = prompt(chat_id, "تعداد معتبر نیست. دوباره وارد کنید:", "تعداد")
+            set_waiting(user_id, action, sent_id(sent) or old_message_id, extra)
+            return True
+        extra["quantity"] = quantity
+        set_waiting(user_id, "distribute_confirm", old_message_id, extra)
+        target_label = "تمام اعضا" if extra.get("target_id") is None else user_label(extra["target_id"])
+        edit_or_send(chat_id, old_message_id, f"🎁 تأیید توزیع\n\nکالا: {item_name(extra['item_id'])}\nتعداد: {quantity}\nدریافت‌کننده: {target_label}\n\nتوزیع انجام شود؟", inline([[btn("تأیید توزیع", "alliance_distribute_confirm"), btn("لغو", "alliance_distribute_cancel")]]))
+        return True
+    return False
+
+
+def handle_photo_message(chat_id, user_id, message):
+    session = waiting.get(user_id)
+    if not session or session.get("action") != "profile_photo":
+        return False
+    alliance = get_user_alliance(user_id)
+    if not alliance or alliance["role"] != "leader":
+        clear_waiting(user_id)
+        return True
+    photos = message.get("photo") or []
+    if not photos:
+        return False
+    file_id = photos[-1].get("file_id")
+    if not file_id:
+        return False
+    conn = database.get_connection()
+    try:
+        conn.execute("UPDATE alliances SET photo_file_id=? WHERE id=?", (file_id, alliance["id"]))
+        conn.commit()
+    finally:
+        conn.close()
+    clear_waiting(user_id)
+    if send_message:
+        send_message(chat_id, "✅ عکس اتحاد ذخیره شد.")
+    return True
+
+
+def safe_int(value):
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def handle_update(update):
+    if not isinstance(update, dict):
+        return
+    message = update.get("message")
+    if message:
+        chat = message.get("chat") or {}
+        user = message.get("from") or {}
+        chat_id = chat.get("id")
+        user_id = user.get("id") or chat_id
+        if chat_id and user_id:
+            if not settings.is_enabled("alliances_enabled"):
+                clear_waiting(user_id)
+            else:
+                if handle_photo_message(chat_id, user_id, message):
+                    return
+                text = message.get("text")
+                if text and handle_waiting_text(chat_id, user_id, text, message.get("message_id")):
+                    return
+    callback = update.get("callback_query")
+    if not callback:
+        return
+    data = callback.get("data") or ""
+    if data != "alliance" and not data.startswith("alliance_"):
+        return
+    message = callback.get("message") or {}
+    chat_id = (message.get("chat") or {}).get("id")
+    message_id = message.get("message_id")
+    user_id = (callback.get("from") or {}).get("id")
+    if not chat_id or not message_id or not user_id:
+        return
+    if not settings.is_enabled("alliances_enabled"):
+        if send_message:
+            send_message(chat_id, "⛔ سیستم اتحادها غیرفعال است.")
+        return
+
+    if data == "alliance_noop":
+        return
+    if data == "alliance":
+        show_alliance_menu(chat_id, user_id, message_id)
+        return
+    if data == "alliance_cancel":
+        clear_waiting(user_id)
+        show_alliance_menu(chat_id, user_id, message_id)
+        return
+    if data == "alliance_create":
+        start_create(chat_id, user_id, message_id)
+        return
+    if data == "alliance_create_confirm":
+        session = waiting.get(user_id)
+        if not session or session.get("action") != "create_confirm":
+            edit_or_send(chat_id, message_id, "جلسه ساخت اتحاد منقضی شده است.", inline([[btn("ساخت اتحاد", "alliance_create")]]))
+            return
+        extra = session.get("extra") or {}
+        ok, result = create_alliance(user_id, extra.get("name", ""), extra.get("tag"))
+        clear_waiting(user_id)
+        if ok:
+            edit_or_send(chat_id, message_id, f"✅ اتحاد «{result}» ساخته شد.\n👑 شما مالک اتحاد هستید.\n⭐ سطح ۱ | ظرفیت ۳ کشور", inline([[btn("پروفایل اتحاد", "alliance_my")]]))
+        else:
+            edit_or_send(chat_id, message_id, f"❌ {result}", inline([[btn("تلاش دوباره", "alliance_create")], [btn("بازگشت", "alliance")]]))
+        return
+    if data == "alliance_my":
+        show_my_alliance(chat_id, user_id, message_id)
+        return
+    if data.startswith("alliance_list_"):
+        page = safe_int(data[len("alliance_list_"):])
+        show_alliance_list(chat_id, user_id, message_id, max(0, page or 0))
+        return
+    if data.startswith("alliance_view_"):
+        alliance_id = safe_int(data[len("alliance_view_"):])
+        if alliance_id is not None:
+            show_profile(chat_id, user_id, message_id, alliance_id)
+        return
+    if data.startswith("alliance_join_"):
+        alliance_id = safe_int(data[len("alliance_join_"):])
+        if alliance_id is None:
+            return
+        ok, result = join_alliance(user_id, alliance_id)
+        if not ok:
+            edit_or_send(chat_id, message_id, f"❌ {result}", inline([[btn("بازگشت", f"alliance_view_{alliance_id}")]]))
+        elif result[0] == "joined":
+            edit_or_send(chat_id, message_id, f"✅ شما عضو اتحاد «{result[1]}» شدید.", inline([[btn("اتحاد من", "alliance_my")]]))
+        else:
+            edit_or_send(chat_id, message_id, f"📨 درخواست عضویت شما برای اتحاد «{result[1]}» ارسال شد. پس از بررسی مالک نتیجه به شما اعلام می‌شود.", inline([[btn("اتحادها", "alliance_list_0")]]))
+        return
+    if data == "alliance_manage":
+        show_manage(chat_id, user_id, message_id)
+        return
+    if data == "alliance_requests":
+        show_requests(chat_id, user_id, message_id)
+        return
+    if data.startswith("alliance_request_view_"):
+        target_id = safe_int(data[len("alliance_request_view_"):])
+        if target_id is not None:
+            show_request(chat_id, user_id, message_id, target_id)
+        return
+    if data.startswith("alliance_request_accept_") or data.startswith("alliance_request_reject_"):
+        accept = data.startswith("alliance_request_accept_")
+        prefix = "alliance_request_accept_" if accept else "alliance_request_reject_"
+        target_id = safe_int(data[len(prefix):])
+        if target_id is not None:
+            ok, result = review_join_request(user_id, target_id, accept)
+            edit_or_send(chat_id, message_id, ("✅ " if ok else "❌ ") + result, inline([[btn("درخواست‌ها", "alliance_requests")]]))
+        return
+    if data.startswith("alliance_member_"):
+        target_id = safe_int(data[len("alliance_member_"):])
+        if target_id is not None:
+            show_member_management(chat_id, user_id, message_id, target_id)
+        return
+    if data.startswith("alliance_rank_deputy_") or data.startswith("alliance_rank_member_"):
+        deputy = data.startswith("alliance_rank_deputy_")
+        prefix = "alliance_rank_deputy_" if deputy else "alliance_rank_member_"
+        target_id = safe_int(data[len(prefix):])
+        if target_id is not None:
+            ok, result = change_role(user_id, target_id, "deputy" if deputy else "member")
+            edit_or_send(chat_id, message_id, ("✅ " if ok else "❌ ") + result, inline([[btn("مدیریت اعضا", "alliance_manage")]]))
+        return
+    if data == "alliance_transfer_list":
+        alliance = get_user_alliance(user_id)
+        if not alliance or alliance["role"] != "leader":
+            return
+        rows = []
+        for member in get_members(alliance["id"]):
+            if member["user_id"] != user_id:
+                rows.append([btn(f"انتقال مالکیت به {member['country'] or member['user_id']}", f"alliance_transfer_{member['user_id']}")])
+        rows.append([btn("بازگشت", "alliance_manage")])
+        edit_or_send(chat_id, message_id, "👑 انتخاب مالک جدید:", inline(rows))
+        return
+    if data.startswith("alliance_transfer_"):
+        target_id = safe_int(data[len("alliance_transfer_"):])
+        if target_id is not None:
+            ok, result = transfer_leadership(user_id, target_id)
+            edit_or_send(chat_id, message_id, ("✅ مالکیت منتقل شد." if ok else f"❌ {result}"), inline([[btn("اتحاد من", "alliance_my")]]))
+        return
+    if data.startswith("alliance_kick_") and not data.startswith("alliance_kick_confirm_"):
+        target_id = safe_int(data[len("alliance_kick_"):])
+        if target_id is None:
+            return
+        alliance = get_user_alliance(user_id)
+        if not alliance or alliance["role"] not in ("leader", "deputy"):
+            return
+        sent = prompt(chat_id, f"📄 دلیل اخراج {user_label(target_id)} را بنویسید (۳ تا ۳۰۰ کاراکتر):", "دلیل اخراج")
+        set_waiting(user_id, "kick_reason", sent_id(sent) or message_id, {"target_id": target_id})
+        return
+    if data.startswith("alliance_kick_confirm_"):
+        target_id = safe_int(data[len("alliance_kick_confirm_"):])
+        session = waiting.get(user_id) or {}
+        extra = session.get("extra") or {}
+        if target_id is not None and session.get("action") == "kick_confirm" and extra.get("target_id") == target_id:
+            ok, result = kick_member(user_id, target_id, extra.get("reason", "دلیلی ثبت نشده"))
+            clear_waiting(user_id)
+            edit_or_send(chat_id, message_id, ("✅ عضو اخراج شد." if ok else f"❌ {result}"), inline([[btn("مدیریت اتحاد", "alliance_manage")]]))
+        return
+    if data == "alliance_kick_cancel":
+        clear_waiting(user_id)
+        show_manage(chat_id, user_id, message_id)
+        return
+    if data == "alliance_leave_ask":
+        edit_or_send(chat_id, message_id, "از خروج از اتحاد مطمئن هستید؟", inline([[btn("بله، خارج می‌شوم", "alliance_leave")], [btn("انصراف", "alliance_my")]]))
+        return
+    if data == "alliance_leave":
+        ok, result = leave_alliance(user_id)
+        edit_or_send(chat_id, message_id, ("✅ از اتحاد خارج شدید: " if ok else "❌ ") + str(result), inline([[btn("منوی اتحاد", "alliance")]]))
+        return
+    if data == "alliance_disband_ask":
+        edit_or_send(chat_id, message_id, "اتحاد منحل شود؟ این عملیات قابل بازگشت نیست.", inline([[btn("تأیید انحلال", "alliance_disband")], [btn("انصراف", "alliance_manage")]]))
+        return
+    if data == "alliance_disband":
+        ok, result = disband_alliance(user_id)
+        edit_or_send(chat_id, message_id, ("✅ اتحاد منحل شد." if ok else f"❌ {result}"), inline([[btn("منوی اتحاد", "alliance")]]))
+        return
+    if data == "alliance_profile_settings":
+        show_profile_settings(chat_id, user_id, message_id)
+        return
+    if data == "alliance_profile_name":
+        if not is_leader(user_id):
+            return
+        sent = prompt(chat_id, "نام جدید اتحاد را ارسال کنید:", "نام اتحاد")
+        set_waiting(user_id, "profile_name", sent_id(sent) or message_id)
+        return
+    if data == "alliance_profile_description":
+        if not is_leader(user_id):
+            return
+        sent = prompt(chat_id, "توضیحات جدید اتحاد را ارسال کنید (حداکثر ۵۰۰ کاراکتر):", "توضیحات اتحاد")
+        set_waiting(user_id, "profile_description", sent_id(sent) or message_id)
+        return
+    if data == "alliance_profile_photo":
+        if not is_leader(user_id):
+            return
+        sent = prompt(chat_id, "عکس اتحاد را به صورت تصویر ارسال کنید:", "ارسال عکس")
+        set_waiting(user_id, "profile_photo", sent_id(sent) or message_id)
+        return
+    if data == "alliance_profile_photo_remove":
+        alliance = get_user_alliance(user_id)
+        if alliance and alliance["role"] == "leader":
+            conn = database.get_connection()
+            conn.execute("UPDATE alliances SET photo_file_id=NULL WHERE id=?", (alliance["id"],))
+            conn.commit()
+            conn.close()
+            edit_or_send(chat_id, message_id, "عکس اتحاد حذف شد.", inline([[btn("پروفایل", "alliance_my")]]))
+        return
+    if data == "alliance_toggle_join":
+        alliance = get_user_alliance(user_id)
+        if not alliance or alliance["role"] != "leader":
+            return
+        mode = "approval" if alliance["join_mode"] == "open" else "open"
+        conn = database.get_connection()
+        conn.execute("UPDATE alliances SET join_mode=? WHERE id=?", (mode, alliance["id"]))
+        conn.commit()
+        conn.close()
+        show_profile_settings(chat_id, user_id, message_id)
+        return
+    if data.startswith("alliance_public_members_"):
+        alliance_id = safe_int(data[len("alliance_public_members_"):])
+        if alliance_id is not None:
+            show_members(chat_id, user_id, message_id, alliance_id, False)
+        return
+    if data == "alliance_challenges":
+        show_challenges(chat_id, user_id, message_id)
+        return
+    if data == "alliance_challenges_daily":
+        show_challenges(chat_id, user_id, message_id, "daily")
+        return
+    if data == "alliance_challenges_weekly":
+        show_challenges(chat_id, user_id, message_id, "weekly")
+        return
+    if data.startswith("alliance_ch_start_"):
+        challenge_id = safe_int(data[len("alliance_ch_start_"):])
+        if challenge_id is not None:
+            ok, result = start_challenge(user_id, challenge_id)
+            edit_or_send(chat_id, message_id, ("✅ " if ok else "❌ ") + result, inline([[btn("مشاهده چالش", f"alliance_challenge_{challenge_id}")], [btn("چالش‌ها", "alliance_challenges")]]))
+        return
+    if data.startswith("alliance_challenge_"):
+        challenge_id = safe_int(data[len("alliance_challenge_"):])
+        if challenge_id is not None:
+            show_challenge_detail(chat_id, user_id, message_id, challenge_id)
+        return
+    if data == "alliance_treasury":
+        show_treasury(chat_id, user_id, message_id)
+        return
+    if data == "alliance_history":
+        show_history(chat_id, user_id, message_id)
+        return
+    if data == "alliance_donate":
+        if not get_user_alliance(user_id):
+            return
+        sent = prompt(chat_id, "مبلغی که می‌خواهید به خزانه اتحاد واریز کنید را ارسال کنید:", "مبلغ")
+        set_waiting(user_id, "donate", sent_id(sent) or message_id)
+        return
+    if data == "alliance_payout":
+        show_payout_targets(chat_id, user_id, message_id)
+        return
+    if data == "alliance_payout_all" or data.startswith("alliance_payout_member_"):
+        all_members = data == "alliance_payout_all"
+        target_id = None if all_members else safe_int(data[len("alliance_payout_member_"):])
+        if not all_members and target_id is None:
+            return
+        sent = prompt(chat_id, "مبلغ پرداختی برای هر کشور را وارد کنید:", "مبلغ")
+        set_waiting(user_id, "payout_amount", sent_id(sent) or message_id, {"all": all_members, "target_id": target_id})
+        return
+    if data == "alliance_payout_confirm":
+        session = waiting.get(user_id) or {}
+        if session.get("action") != "payout_confirm":
+            return
+        extra = session.get("extra") or {}
+        ok, result = payout_from_treasury(user_id, extra.get("target_id"), extra.get("amount", 0), bool(extra.get("all")))
+        clear_waiting(user_id)
+        edit_or_send(chat_id, message_id, ("✅ پرداخت انجام شد." if ok else f"❌ {result}"), inline([[btn("خزانه", "alliance_treasury")]]))
+        return
+    if data == "alliance_payout_cancel":
+        clear_waiting(user_id)
+        show_treasury(chat_id, user_id, message_id)
+        return
+    if data == "alliance_shop":
+        show_shop_categories(chat_id, user_id, message_id)
+        return
+    if data.startswith("alliance_shop_cat_"):
+        show_shop_category(chat_id, user_id, message_id, data[len("alliance_shop_cat_"):])
+        return
+    if data.startswith("alliance_shop_item_"):
+        show_shop_item(chat_id, user_id, message_id, data[len("alliance_shop_item_"):])
+        return
+    if data.startswith("alliance_shop_buy_"):
+        rest = data[len("alliance_shop_buy_"):]
+        try:
+            item_id, quantity = rest.rsplit("_", 1)
+            quantity = int(quantity)
+        except Exception:
+            return
+        ok, result = buy_alliance_item(user_id, item_id, quantity)
+        edit_or_send(chat_id, message_id, ("✅ خرید انجام شد و به انبار اضافه شد." if ok else f"❌ {result}"), inline([[btn("انبار اتحاد", "alliance_warehouse")], [btn("فروشگاه", "alliance_shop")]]))
+        return
+    if data.startswith("alliance_shop_custom_"):
+        item_id = data[len("alliance_shop_custom_"):]
+        if not safe_shop_item(item_id) or not can_manage(user_id):
+            return
+        sent = prompt(chat_id, f"تعداد خرید {item_name(item_id)} را وارد کنید:", "تعداد")
+        set_waiting(user_id, "shop_qty", sent_id(sent) or message_id, {"item_id": item_id})
+        return
+    if data == "alliance_warehouse":
+        show_warehouse(chat_id, user_id, message_id)
+        return
+    if data.startswith("alliance_wh_item_"):
+        show_warehouse_item(chat_id, user_id, message_id, data[len("alliance_wh_item_"):])
+        return
+    if data.startswith("alliance_distribute_all_"):
+        item_id = data[len("alliance_distribute_all_"):]
+        sent = prompt(chat_id, f"چه تعداد {item_name(item_id)} بین تمام اعضا توزیع شود؟", "تعداد")
+        set_waiting(user_id, "distribute_qty", sent_id(sent) or message_id, {"item_id": item_id, "target_id": None})
+        return
+    if data.startswith("alliance_distribute_one_"):
+        item_id = data[len("alliance_distribute_one_"):]
+        alliance = get_user_alliance(user_id)
+        if not alliance or not can_manage(user_id):
+            return
+        rows = []
+        for member in get_members(alliance["id"]):
+            rows.append([btn(member["country"] or user_label(member["user_id"]), f"alliance_distribute_target_{item_id}_{member['user_id']}")])
+        rows.append([btn("بازگشت", f"alliance_wh_item_{item_id}")])
+        edit_or_send(chat_id, message_id, "عضوی که تجهیزات را دریافت می‌کند انتخاب کنید:", inline(rows))
+        return
+    if data.startswith("alliance_distribute_target_"):
+        rest = data[len("alliance_distribute_target_"):]
+        try:
+            item_id, target_text = rest.rsplit("_", 1)
+            target_id = int(target_text)
+        except Exception:
+            return
+        sent = prompt(chat_id, f"چه تعداد {item_name(item_id)} به {user_label(target_id)} داده شود؟", "تعداد")
+        set_waiting(user_id, "distribute_qty", sent_id(sent) or message_id, {"item_id": item_id, "target_id": target_id})
+        return
+    if data == "alliance_distribute_confirm":
+        session = waiting.get(user_id) or {}
+        if session.get("action") != "distribute_confirm":
+            return
+        extra = session.get("extra") or {}
+        ok, result = distribute_items(user_id, extra.get("item_id"), extra.get("quantity", 0), extra.get("target_id"))
+        clear_waiting(user_id)
+        edit_or_send(chat_id, message_id, ("✅ تجهیزات توزیع شد." if ok else f"❌ {result}"), inline([[btn("انبار اتحاد", "alliance_warehouse")]]))
+        return
+    if data == "alliance_distribute_cancel":
+        clear_waiting(user_id)
+        show_warehouse(chat_id, user_id, message_id)
+        return

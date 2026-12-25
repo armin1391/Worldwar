@@ -1,0 +1,137 @@
+# -*- coding: utf-8 -*-
+"""Persistent runtime settings for World War bot.
+
+All values are stored in SQLite so admin changes survive restarts.
+"""
+import time
+
+import database
+
+_table_ready = False
+
+DEFAULTS = {
+    "war_enabled": True,
+    "attack_enabled": True,
+    "attack_cooldown_minutes": 5,
+    "new_country_protection_hours": 1,
+    "trade_enabled": True,
+    "export_enabled": True,
+    "import_enabled": True,
+    "statement_enabled": True,
+    "statement_auto_approve": None,
+    "companies_enabled": True,
+    "alliances_enabled": True,
+    "mine_income_enabled": True,
+    "join_required_enabled": True,
+    "reports_enabled": True,
+    "mine_payout_hour": 0,
+    "mine_payout_minute": 0,
+}
+
+TOGGLES = {
+    "war_enabled": "سیستم جنگ",
+    "attack_enabled": "حمله نظامی",
+    "trade_enabled": "سیستم تجارت",
+    "export_enabled": "صادرات",
+    "import_enabled": "واردات",
+    "statement_enabled": "صدور بیانیه",
+    "statement_auto_approve": "تأیید خودکار بیانیه",
+    "companies_enabled": "شرکت‌ها",
+    "alliances_enabled": "اتحادها",
+    "mine_income_enabled": "درآمد معادن",
+    "join_required_enabled": "عضویت اجباری",
+    "reports_enabled": "گزارش‌ها",
+}
+
+NUMERIC = {
+    "attack_cooldown_minutes": ("فاصله بین حمله‌ها (دقیقه)", 1, 10080),
+    "new_country_protection_hours": ("محافظت کشور تازه‌تأسیس (ساعت)", 0, 720),
+    "mine_payout_hour": ("ساعت واریز درآمد معادن (۰ تا ۲۳)", 0, 23),
+    "mine_payout_minute": ("دقیقه واریز درآمد معادن (۰ تا ۵۹)", 0, 59),
+}
+
+def _config_default(key):
+    import config
+    mapping = {
+        "statement_auto_approve": ("AUTO_APPROVE_STATEMENTS", True),
+    }
+    name, fallback = mapping.get(key, (None, None))
+    return getattr(config, name, fallback) if name else fallback
+
+def _ensure_table():
+    global _table_ready
+    if _table_ready:
+        return
+    conn = database.get_connection()
+    try:
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS runtime_settings (
+                setting_key TEXT PRIMARY KEY,
+                setting_value TEXT NOT NULL,
+                updated_at INTEGER NOT NULL
+            )
+        """)
+        conn.commit()
+    finally:
+        conn.close()
+    _table_ready = True
+
+def get(key):
+    if key not in DEFAULTS:
+        raise KeyError("Unknown setting: " + str(key))
+    _ensure_table()
+    conn = database.get_connection()
+    try:
+        row = conn.execute(
+            "SELECT setting_value FROM runtime_settings WHERE setting_key = ?",
+            (key,)
+        ).fetchone()
+    finally:
+        conn.close()
+    if row is not None:
+        raw = row[0]
+        if key in TOGGLES or key.endswith("_enabled"):
+            return raw == "1"
+        try:
+            return int(raw)
+        except (TypeError, ValueError):
+            return DEFAULTS[key] if DEFAULTS[key] is not None else _config_default(key)
+    value = DEFAULTS[key]
+    return _config_default(key) if value is None else value
+
+def set_value(key, value):
+    if key not in DEFAULTS:
+        raise KeyError("Unknown setting: " + str(key))
+    if key in TOGGLES:
+        if not isinstance(value, bool):
+            raise ValueError("Toggle value must be boolean")
+        stored = "1" if value else "0"
+    else:
+        if isinstance(value, bool):
+            raise ValueError("Numeric value required")
+        try:
+            number = int(str(value).strip())
+        except (TypeError, ValueError):
+            raise ValueError("Invalid number")
+        minimum, maximum = NUMERIC[key][1:]
+        if number < minimum or number > maximum:
+            raise ValueError("Value out of range")
+        stored = str(number)
+    _ensure_table()
+    conn = database.get_connection()
+    try:
+        conn.execute(
+            "INSERT OR REPLACE INTO runtime_settings(setting_key, setting_value, updated_at) "
+            "VALUES (?, ?, ?)",
+            (key, stored, int(time.time()))
+        )
+        conn.commit()
+    finally:
+        conn.close()
+    return get(key)
+
+def is_enabled(key):
+    return bool(get(key))
+
+def all_values():
+    return {key: get(key) for key in DEFAULTS}
