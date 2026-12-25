@@ -414,78 +414,89 @@ def notify_members(alliance_id, text, only_ids=None):
 
 def daily_templates():
     return [
-        ("daily_attacks", "⚔️ ۵ حمله انجام دهید", "مجموعاً ۵ حمله موفق توسط اعضایی که چالش را شروع کرده‌اند ثبت کنید.", "attack", 5, 1200, 12000),
-        ("daily_victories", "🏆 در ۲ نبرد پیروز شوید", "دو کشور را در نبردهای بازی شکست دهید؛ پیروزی اعضا با هم جمع می‌شود.", "victory", 2, 3000, 30000),
+        ("daily_attack_5","۵ حمله موفق ثبت کنید","اعضای شرکت‌کننده در مجموع ۵ حمله موفق در بازی ثبت کنند.","attack",5,1200,200_000_000,0),
+        ("daily_victory_1","در یک نبرد پیروز شوید","یک پیروزی موفق توسط اعضای شرکت‌کننده ثبت شود.","victory",1,1800,250_000_000,0),
+        ("daily_donation_2","دو بار خزانه را شارژ کنید","اعضای شرکت‌کننده دست‌کم دو بار به خزانه اتحاد کمک مالی کنند.","donation",2,1400,200_000_000,0),
+        ("daily_treasury_50m","۵۰ میلیون به خزانه اضافه کنید","مجموع کمک‌های مالی ثبت‌شده به ۵۰ میلیون برسد.","treasury_amount",50_000_000,2200,300_000_000,0),
+        ("daily_shop_purchase","یک خرید گروهی انجام دهید","یک خرید موفق از فروشگاه اتحاد ثبت شود.","shop_purchase",1,1600,250_000_000,0),
+        ("daily_shop_quantity","۱۰ قلم برای انبار تهیه کنید","مجموع تعداد کالاهای خریداری‌شده برای انبار به ۱۰ برسد.","shop_quantity",10,2500,350_000_000,0),
+        ("daily_distribution","منابع را بین اعضا توزیع کنید","دو عملیات توزیع از انبار اتحاد انجام شود.","distribution",2,2000,300_000_000,0),
+        ("daily_recruit","یک عضو تازه جذب کنید","یک بازیکن جدید به عضویت اتحاد درآید.","member_join",1,2800,400_000_000,0),
+        ("daily_active_members","سه عضو را فعال کنید","سه عضو متفاوت با انجام فعالیت در چالش مشارکت کنند.","active_members",3,3000,450_000_000,0),
+        ("daily_donors","از دو عضو کمک بگیرید","دو عضو متفاوت به خزانه کمک مالی کنند.","donation_members",2,2600,400_000_000,0),
     ]
-
 
 def weekly_templates():
     return [
-        ("weekly_attacks", "⚔️ ۱۲۰ حمله انجام دهید", "مجموع حملات تمام اعضای شرکت‌کننده باید به ۱۲۰ برسد؛ تعداد کشورهای هدف مهم نیست.", "attack", 120, 200000, 2000000),
-        ("weekly_victories", "🏆 در ۱۰ نبرد پیروز شوید", "مجموع پیروزی‌های اعضای شرکت‌کننده باید به ۱۰ برسد.", "victory", 10, 500000, 5000000),
+        ("weekly_attack_60","۶۰ حمله موفق ثبت کنید","مجموع حملات موفق اعضای شرکت‌کننده در طول هفته به ۶۰ برسد.","attack",60,30000,500_000_000,0),
+        ("weekly_victory_8","۸ پیروزی به دست آورید","اعضای شرکت‌کننده در مجموع ۸ پیروزی ثبت کنند.","victory",8,45000,650_000_000,0),
+        ("weekly_donation_15","۱۵ کمک مالی به خزانه انجام دهید","در طول هفته ۱۵ واریز جداگانه به خزانه ثبت شود.","donation",15,35000,550_000_000,0),
+        ("weekly_treasury_500m","۵۰۰ میلیون به خزانه اضافه کنید","مجموع کمک‌های مالی این چالش به ۵۰۰ میلیون برسد.","treasury_amount",500_000_000,60000,800_000_000,0),
+        ("weekly_shop_8","۸ خرید از فروشگاه اتحاد انجام دهید","هشت خرید موفق و جداگانه برای انبار اتحاد ثبت شود.","shop_purchase",8,55000,750_000_000,0),
+        ("weekly_shop_quantity","۱۰۰ قلم کالا تهیه کنید","تعداد کل کالاهای خریداری‌شده برای انبار به ۱۰۰ برسد.","shop_quantity",100,75000,900_000_000,0),
+        ("weekly_distribution_15","۱۵ بار از انبار پشتیبانی کنید","۱۵ عملیات توزیع از انبار اتحاد انجام شود.","distribution",15,65000,850_000_000,0),
+        ("weekly_recruit_4","چهار عضو جدید جذب کنید","چهار بازیکن جدید در طول هفته به اتحاد بپیوندند.","member_join",4,80000,1_000_000_000,0),
+        ("weekly_active_10","۱۰ عضو متفاوت را فعال کنید","ده عضو متفاوت در فعالیت‌های چالش مشارکت کنند.","active_members",10,90000,1_000_000_000,0),
+        ("weekly_challenges_5","پنج چالش دیگر را کامل کنید","اتحاد باید پنج چالش روزانه یا هفتگی دیگر را با موفقیت به پایان برساند.","challenge_completed",5,100000,1_000_000_000,0),
+    ]
+
+def hourly_templates():
+    return [
+        ("hourly_no_country_destroy","۳ ساعت بدون فتح کشور","از لحظه شروع تا پایان سه ساعت، هیچ کشور دیگری را فتح یا حذف نکنید. این چالش فقط توسط رهبر اتحاد شروع می‌شود.","no_country_destroy",10800,10000,500_000_000,10800),
+        ("hourly_no_attack","۲ ساعت بدون حمله","از لحظه شروع تا پایان دو ساعت، هیچ حمله موفقی از سوی اعضای اتحاد ثبت نشود. شروع فقط با رهبر اتحاد است.","no_attack",7200,8000,400_000_000,7200),
+        ("hourly_treasury","در یک ساعت ۲۰۰ میلیون جمع کنید","اعضای اتحاد باید در یک ساعت مجموعاً ۲۰۰ میلیون به خزانه واریز کنند. شروع فقط با رهبر اتحاد است.","timed_treasury",200_000_000,9000,500_000_000,3600),
     ]
 
 
 def cycle_keys():
-    current = datetime.now(TEHRAN)
-    daily = current.strftime("%Y-%m-%d")
-    monday = (current - timedelta(days=current.weekday())).date()
-    weekly = monday.strftime("%Y-%m-%d")
-    return daily, weekly
-
+    current=datetime.now(TEHRAN)
+    daily=current.strftime("%Y-%m-%d")
+    monday=(current-timedelta(days=current.weekday())).date()
+    weekly=monday.strftime("%Y-%m-%d")
+    return daily,weekly
 
 def ensure_challenges(alliance_id):
-    daily_key, weekly_key = cycle_keys()
-    conn = database.get_connection()
+    daily_key,weekly_key=cycle_keys()
+    conn=database.get_connection()
     try:
-        for period, key, templates in (
-            ("daily", daily_key, daily_templates()),
-            ("weekly", weekly_key, weekly_templates()),
-        ):
-            for code, title, description, event_type, target, xp_reward, money_reward in templates:
+        groups=(("daily",daily_key,daily_templates()),("weekly",weekly_key,weekly_templates()),("hourly",daily_key,hourly_templates()))
+        for period,key,templates in groups:
+            for code,title,description,event_type,target,xp_reward,money_reward,duration_seconds in templates:
                 conn.execute("""
                     INSERT OR IGNORE INTO alliance_challenges
-                    (alliance_id, period, cycle_key, code, title, description,
-                     event_type, target, xp_reward, money_reward, status, created_at)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?)
-                """, (alliance_id, period, key, code, title, description,
-                      event_type, target, xp_reward, money_reward, now()))
+                    (alliance_id,period,cycle_key,code,title,description,event_type,target,
+                     xp_reward,money_reward,status,created_at,duration_seconds)
+                    VALUES(?,?,?,?,?,?,?,?,?,?,'active',?,?)
+                """,(alliance_id,period,key,code,title,description,event_type,target,
+                     xp_reward,money_reward,now(),duration_seconds))
         conn.commit()
     finally:
         conn.close()
 
-
-def current_challenges(alliance_id, period=None):
+def current_challenges(alliance_id,period=None):
     ensure_challenges(alliance_id)
-    daily_key, weekly_key = cycle_keys()
-    conn = database.get_connection()
+    check_timed_challenges(alliance_id)
+    daily_key,weekly_key=cycle_keys()
+    conn=database.get_connection()
     try:
-        if period == "daily":
-            rows = conn.execute("""
-                SELECT * FROM alliance_challenges
-                WHERE alliance_id=? AND period='daily' AND cycle_key=?
-                ORDER BY id
-            """, (alliance_id, daily_key)).fetchall()
-        elif period == "weekly":
-            rows = conn.execute("""
-                SELECT * FROM alliance_challenges
-                WHERE alliance_id=? AND period='weekly' AND cycle_key=?
-                ORDER BY id
-            """, (alliance_id, weekly_key)).fetchall()
+        if period=="daily":
+            rows=conn.execute("SELECT * FROM alliance_challenges WHERE alliance_id=? AND period='daily' AND cycle_key=? ORDER BY id",(alliance_id,daily_key)).fetchall()
+        elif period=="weekly":
+            rows=conn.execute("SELECT * FROM alliance_challenges WHERE alliance_id=? AND period='weekly' AND cycle_key=? ORDER BY id",(alliance_id,weekly_key)).fetchall()
+        elif period=="hourly":
+            rows=conn.execute("SELECT * FROM alliance_challenges WHERE alliance_id=? AND period='hourly' AND cycle_key=? ORDER BY id",(alliance_id,daily_key)).fetchall()
         else:
-            rows = conn.execute("""
-                SELECT * FROM alliance_challenges
-                WHERE alliance_id=? AND
-                ((period='daily' AND cycle_key=?) OR (period='weekly' AND cycle_key=?))
-                ORDER BY CASE period WHEN 'daily' THEN 0 ELSE 1 END, id
-            """, (alliance_id, daily_key, weekly_key)).fetchall()
-        names = ["id", "alliance_id", "period", "cycle_key", "code", "title",
-                 "description", "event_type", "target", "progress", "xp_reward",
-                 "money_reward", "status", "completed_at", "created_at"]
-        return [dict(zip(names, row)) for row in rows]
+            rows=conn.execute("""
+                SELECT * FROM alliance_challenges WHERE alliance_id=? AND
+                ((period='daily' AND cycle_key=?) OR (period='weekly' AND cycle_key=?) OR (period='hourly' AND cycle_key=?))
+                ORDER BY CASE period WHEN 'daily' THEN 0 WHEN 'weekly' THEN 1 ELSE 2 END,id
+            """,(alliance_id,daily_key,weekly_key,daily_key)).fetchall()
+        names=["id","alliance_id","period","cycle_key","code","title","description","event_type",
+               "target","progress","xp_reward","money_reward","status","completed_at","created_at",
+               "started_at","expires_at","started_by","duration_seconds"]
+        return [dict(zip(names,row)) for row in rows]
     finally:
         conn.close()
-
 
 def challenge_participant(challenge_id, user_id):
     conn = database.get_connection()
@@ -498,187 +509,272 @@ def challenge_participant(challenge_id, user_id):
         conn.close()
 
 
-def start_challenge(user_id, challenge_id):
-    alliance = get_user_alliance(user_id)
-    if not alliance:
-        return False, "برای شرکت در چالش باید عضو اتحاد باشید."
+def start_challenge(user_id,challenge_id):
+    alliance=get_user_alliance(user_id)
+    if not alliance: return False,"برای شرکت در چالش باید عضو اتحاد باشید."
     ensure_challenges(alliance["id"])
-    conn = database.get_connection()
-    try:
-        row = conn.execute("""
-            SELECT alliance_id, status, cycle_key, period
-            FROM alliance_challenges WHERE id=?
-        """, (challenge_id,)).fetchone()
-        if not row or row[0] != alliance["id"] or row[1] != "active":
-            return False, "این چالش فعال نیست."
-        daily_key, weekly_key = cycle_keys()
-        if row[2] != (daily_key if row[3] == "daily" else weekly_key):
-            return False, "مهلت این چالش تمام شده است."
-        conn.execute("""
-            INSERT OR IGNORE INTO alliance_challenge_participants
-            (challenge_id, user_id, started_at, contribution)
-            VALUES (?, ?, ?, 0)
-        """, (challenge_id, user_id, now()))
-        conn.commit()
-        return True, "شما در این چالش شرکت کردید. فعالیت‌های بعد از این لحظه محاسبه می‌شوند."
-    except Exception as error:
-        conn.rollback()
-        print(f"Alliance Challenge Start Error: {error}")
-        return False, "شروع چالش انجام نشد."
-    finally:
-        conn.close()
-
-
-def record_challenge_event(user_id, event_type, event_key):
-    """از attack.py فقط پس از اجرای موفق رویداد بازی فراخوانی می‌شود."""
-    if not settings.is_enabled("alliances_enabled"):
-        return
-    alliance = get_user_alliance(user_id)
-    if not alliance or event_type not in ("attack", "victory"):
-        return
-    ensure_challenges(alliance["id"])
-    timestamp = now()
-    daily_key, weekly_key = cycle_keys()
-    conn = database.get_connection()
-    completed_messages = []
+    check_timed_challenges(alliance["id"])
+    conn=database.get_connection()
     try:
         conn.execute("BEGIN IMMEDIATE")
-        rows = conn.execute("""
-            SELECT id, period, cycle_key, target, progress, xp_reward,
-                   money_reward, status, title
-            FROM alliance_challenges
-            WHERE alliance_id=? AND event_type=? AND status='active'
-              AND ((period='daily' AND cycle_key=?) OR (period='weekly' AND cycle_key=?))
-        """, (alliance["id"], event_type, daily_key, weekly_key)).fetchall()
-        for challenge_id, period, cycle_key, target, progress, xp_reward, money_reward, status, title in rows:
-            participant = conn.execute("""
-                SELECT started_at FROM alliance_challenge_participants
-                WHERE challenge_id=? AND user_id=?
-            """, (challenge_id, user_id)).fetchone()
-            if not participant or int(participant[0]) > timestamp:
-                continue
-            inserted = conn.execute("""
-                INSERT OR IGNORE INTO alliance_challenge_events
-                (challenge_id, event_key, user_id, created_at)
-                VALUES (?, ?, ?, ?)
-            """, (challenge_id, str(event_key), user_id, timestamp))
-            if inserted.rowcount == 0:
-                continue
+        row=conn.execute("""
+            SELECT alliance_id,status,cycle_key,period,duration_seconds,title
+            FROM alliance_challenges WHERE id=?
+        """,(challenge_id,)).fetchone()
+        if not row or row[0]!=alliance["id"]:
+            conn.rollback(); return False,"این چالش برای اتحاد شما نیست."
+        if row[1]!="active":
+            conn.rollback(); return False,"این چالش قبلاً شروع شده یا مهلتش تمام شده است."
+        daily_key,weekly_key=cycle_keys()
+        if row[2]!=(weekly_key if row[3]=="weekly" else daily_key):
+            conn.rollback(); return False,"مهلت این چالش تمام شده است."
+        if row[3]=="hourly":
+            if alliance["leader_id"]!=user_id or alliance["role"]!="leader":
+                conn.rollback()
+                return False,"شما نمی‌توانید این چالش را شروع کنید؛ فقط رهبر اتحاد می‌تواند چالش‌های ساعتی را شروع کند."
+            running=conn.execute("SELECT 1 FROM alliance_challenges WHERE alliance_id=? AND period='hourly' AND status='running' LIMIT 1",(alliance["id"],)).fetchone()
+            if running:
+                conn.rollback(); return False,"یک چالش ساعتی در حال اجراست؛ ابتدا منتظر پایان آن بمانید."
+            started=now()
+            duration=max(60,int(row[4] or 0))
+            changed=conn.execute("UPDATE alliance_challenges SET status='running',started_at=?,expires_at=?,started_by=? WHERE id=? AND status='active'",(started,started+duration,user_id,challenge_id))
+            if changed.rowcount!=1:
+                conn.rollback(); return False,"شروع چالش انجام نشد."
             conn.execute("""
-                UPDATE alliance_challenge_participants
-                SET contribution=contribution+1
-                WHERE challenge_id=? AND user_id=?
-            """, (challenge_id, user_id))
-            new_progress = min(int(target), int(progress) + 1)
-            conn.execute("""
-                UPDATE alliance_challenges SET progress=?
-                WHERE id=? AND status='active'
-            """, (new_progress, challenge_id))
-            if new_progress >= int(target):
-                completed = conn.execute("""
-                    UPDATE alliance_challenges SET status='completed', completed_at=?
-                    WHERE id=? AND status='active'
-                """, (timestamp, challenge_id))
-                if completed.rowcount == 1:
-                    conn.execute("UPDATE alliances SET xp=xp+? WHERE id=?", (xp_reward, alliance["id"]))
-                    contributors = conn.execute("""
-                        SELECT user_id, contribution
-                        FROM alliance_challenge_participants
-                        WHERE challenge_id=? AND contribution>0
-                        ORDER BY user_id
-                    """, (challenge_id,)).fetchall()
-                    total_contribution = sum(int(x[1]) for x in contributors)
-                    if total_contribution > 0 and money_reward > 0:
-                        distributed = 0
-                        for index, (member_id, contribution) in enumerate(contributors):
-                            share = (int(money_reward) * int(contribution)) // total_contribution
-                            if index == len(contributors) - 1:
-                                share = int(money_reward) - distributed
-                            distributed += share
-                            if share > 0:
-                                conn.execute("UPDATE users SET budget=budget+? WHERE user_id=?", (share, member_id))
-                    completed_messages.append((title, xp_reward, money_reward))
+                INSERT OR IGNORE INTO alliance_challenge_participants(challenge_id,user_id,started_at,contribution)
+                SELECT ?,user_id,?,0 FROM alliance_members WHERE alliance_id=?
+            """,(challenge_id,started,alliance["id"]))
+            conn.commit()
+            return True,f"چالش ساعتی «{row[5]}» شروع شد. همه اعضای فعلی اتحاد در آن شرکت دارند."
+        conn.execute("""
+            INSERT OR IGNORE INTO alliance_challenge_participants(challenge_id,user_id,started_at,contribution)
+            VALUES(?,?,?,0)
+        """,(challenge_id,user_id,now()))
         conn.commit()
+        return True,"شما در این چالش شرکت کردید. فعالیت‌های بعد از این لحظه محاسبه می‌شوند."
     except Exception as error:
-        conn.rollback()
-        print(f"Alliance Challenge Event Error: {error}")
+        conn.rollback(); print(f"Alliance Challenge Start Error: {error}")
+        return False,"شروع چالش انجام نشد."
     finally:
         conn.close()
-    for title, xp_reward, money_reward in completed_messages:
-        notify_members(
-            alliance["id"],
-            f"🏆 چالش اتحاد کامل شد!\n\n{title}\n✨ پاداش اتحاد: {money(xp_reward)} XP\n💰 پاداش نقدی مشارکت‌کنندگان از خزانه چالش: {money(money_reward)}"
-        )
+
+def apply_challenge_reward(cur,alliance_id,actor_id,challenge_id,xp_reward,money_reward,title):
+    cur.execute("UPDATE alliances SET xp=xp+?,treasury=treasury+? WHERE id=? AND status='active'",(int(xp_reward),int(money_reward),alliance_id))
+    add_tx(cur,alliance_id,actor_id,"challenge_reward",amount=int(money_reward),note=f"challenge_id={challenge_id};xp={int(xp_reward)};{title}")
 
 
-def show_challenges(chat_id, user_id, message_id, period=None):
-    alliance = get_user_alliance(user_id)
-    if not alliance:
-        edit_or_send(chat_id, message_id, "شما عضو هیچ اتحادی نیستید.", inline([[btn("بازگشت", "alliance")]]))
-        return
-    challenges = current_challenges(alliance["id"], period)
-    lines = [
-        f"🏆 چالش‌های اتحاد «{alliance['name']}»",
-        f"سطح اتحاد: {alliance['level']} | XP: {money(alliance['xp'])}",
-        "",
-    ]
-    rows = [
-        [btn("📅 روزانه", "alliance_challenges_daily"), btn("🗓 هفتگی", "alliance_challenges_weekly")],
-    ]
-    for item in challenges:
-        period_name = "روزانه" if item["period"] == "daily" else "هفتگی"
-        lines.extend([
-            f"{'✅' if item['status']=='completed' else '🔹'} {item['title']} ({period_name})",
-            f"پیشرفت: {item['progress']} از {item['target']} | پاداش: {money(item['xp_reward'])} XP",
-            "",
-        ])
-        rows.append([btn("مشاهده چالش", f"alliance_challenge_{item['id']}")])
-    rows.extend([[btn("🔙 بازگشت", "alliance_my")]])
-    edit_or_send(chat_id, message_id, "\n".join(lines), inline(rows))
-
-
-def show_challenge_detail(chat_id, user_id, message_id, challenge_id):
-    alliance = get_user_alliance(user_id)
-    if not alliance:
-        return
-    items = current_challenges(alliance["id"])
-    challenge = next((x for x in items if x["id"] == challenge_id), None)
-    if not challenge:
-        edit_or_send(chat_id, message_id, "این چالش دیگر فعال نیست.", inline([[btn("چالش‌ها", "alliance_challenges")]]))
-        return
-    participant = challenge_participant(challenge_id, user_id)
-    participants_conn = database.get_connection()
+def check_timed_challenges(alliance_id=None):
+    timestamp=now()
+    conn=database.get_connection()
+    completed=[]; failed=[]
     try:
-        people = participants_conn.execute("""
-            SELECT user_id, contribution FROM alliance_challenge_participants
-            WHERE challenge_id=? ORDER BY contribution DESC
-        """, (challenge_id,)).fetchall()
+        conn.execute("BEGIN IMMEDIATE")
+        query="""
+            SELECT id,alliance_id,event_type,progress,target,xp_reward,money_reward,title
+            FROM alliance_challenges
+            WHERE period='hourly' AND status='running' AND expires_at IS NOT NULL AND expires_at<=?
+        """
+        args=[timestamp]
+        if alliance_id is not None:
+            query+=" AND alliance_id=?"; args.append(alliance_id)
+        rows=conn.execute(query,args).fetchall()
+        for cid,aid,event_type,progress,target,xp,money_reward,title in rows:
+            if event_type=="timed_treasury" and int(progress)<int(target):
+                conn.execute("UPDATE alliance_challenges SET status='failed' WHERE id=? AND status='running'",(cid,))
+                failed.append((aid,title))
+            else:
+                changed=conn.execute("UPDATE alliance_challenges SET status='completed',completed_at=? WHERE id=? AND status='running'",(timestamp,cid))
+                if changed.rowcount==1:
+                    apply_challenge_reward(conn,aid,None,cid,xp,money_reward,title)
+                    completed.append((aid,cid,title,xp,money_reward))
+        conn.commit()
+    except Exception as error:
+        conn.rollback(); print(f"Alliance Timed Challenge Check Error: {error}")
     finally:
-        participants_conn.close()
-    lines = [
-        f"🏆 {challenge['title']}",
-        "",
-        challenge["description"],
-        "",
-        f"📊 پیشرفت اتحاد: {challenge['progress']} از {challenge['target']}",
-        f"✨ XP اتحاد: {money(challenge['xp_reward'])}",
-        f"💰 پاداش فردی مشارکت‌کنندگان: {money(challenge['money_reward'])} به نسبت مشارکت",
-        "",
-        f"👥 شروع‌کنندگان: {len(people)} نفر",
-    ]
-    for member_id, contribution in people[:10]:
-        lines.append(f"• {user_label(member_id)}: {contribution}")
-    rows = []
-    if challenge["status"] == "completed":
-        lines.append("\n✅ این چالش تکمیل شده است.")
-    elif participant:
-        lines.append(f"\n🟢 شما این چالش را شروع کرده‌اید؛ مشارکت شما: {participant[1]}")
-        rows.append([btn("🔄 به‌روزرسانی پیشرفت", f"alliance_challenge_{challenge_id}")])
-    else:
-        rows.append([btn("▶️ شروع چالش", f"alliance_ch_start_{challenge_id}")])
-    rows.append([btn("🔙 بازگشت به چالش‌ها", "alliance_challenges")])
-    edit_or_send(chat_id, message_id, "\n".join(lines), inline(rows))
+        conn.close()
+    for aid,title in failed:
+        notify_members(aid,f"⌛ چالش ساعتی ناموفق شد.\n\n{title}\nشرط چالش در زمان تعیین‌شده انجام نشد؛ پاداشی تعلق نگرفت.")
+    for aid,cid,title,xp,money_reward in completed:
+        notify_members(aid,f"🏆 چالش ساعتی کامل شد!\n\n{title}\n✨ پاداش اتحاد: {money(xp)} XP\n💰 واریزی به خزانه: {money(money_reward)}")
 
+
+def record_challenge_event(user_id,event_type,event_key,amount=1):
+    if not settings.is_enabled("alliances_enabled"):
+        return
+    alliance=get_user_alliance(user_id)
+    if not alliance:
+        return
+    timestamp=now()
+    amount=max(1,int(amount or 1))
+    daily_key,weekly_key=cycle_keys()
+    completed=[]; failed=[]
+    event_map={
+        "attack":["attack","active_members"],
+        "victory":["victory","active_members"],
+        "donation":["donation","treasury_amount","donation_members","active_members"],
+        "shop_purchase":["shop_purchase","shop_quantity","shop_buyers","active_members"],
+        "distribution":["distribution","active_members"],
+        "member_join":["member_join","active_members"],
+        "challenge_completed":["challenge_completed"],
+    }
+    mapped=event_map.get(event_type,[])
+    conn=database.get_connection()
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        failed_type="no_country_destroy" if event_type=="victory" else ("no_attack" if event_type=="attack" else None)
+        if failed_type:
+            running=conn.execute("""
+                SELECT id,title FROM alliance_challenges
+                WHERE alliance_id=? AND period='hourly' AND event_type=? AND status='running' AND expires_at>?
+            """,(alliance["id"],failed_type,timestamp)).fetchall()
+            for cid,title in running:
+                conn.execute("UPDATE alliance_challenges SET status='failed' WHERE id=? AND status='running'",(cid,))
+                failed.append(title)
+
+        if event_type=="donation":
+            timed=conn.execute("""
+                SELECT id,target,progress,xp_reward,money_reward,title
+                FROM alliance_challenges
+                WHERE alliance_id=? AND period='hourly' AND event_type='timed_treasury'
+                  AND status='running' AND expires_at>?
+            """,(alliance["id"],timestamp)).fetchall()
+            for cid,target,progress,xp,money_reward,title in timed:
+                inserted=conn.execute("""
+                    INSERT OR IGNORE INTO alliance_challenge_events(challenge_id,event_key,user_id,created_at)
+                    VALUES(?,?,?,?)
+                """,(cid,f"timed:{event_key}",user_id,timestamp))
+                if inserted.rowcount==0: continue
+                new_progress=min(int(target),int(progress)+amount)
+                conn.execute("UPDATE alliance_challenges SET progress=? WHERE id=? AND status='running'",(new_progress,cid))
+                if new_progress>=int(target):
+                    changed=conn.execute("UPDATE alliance_challenges SET status='completed',completed_at=? WHERE id=? AND status='running'",(timestamp,cid))
+                    if changed.rowcount==1:
+                        apply_challenge_reward(conn,alliance["id"],user_id,cid,xp,money_reward,title)
+                        completed.append((cid,title,xp,money_reward))
+
+        for challenge_event_type in mapped:
+            rows=conn.execute("""
+                SELECT id,target,progress,xp_reward,money_reward,title
+                FROM alliance_challenges
+                WHERE alliance_id=? AND period IN ('daily','weekly')
+                  AND ((period='daily' AND cycle_key=?) OR (period='weekly' AND cycle_key=?))
+                  AND event_type=? AND status='active'
+            """,(alliance["id"],daily_key,weekly_key,challenge_event_type)).fetchall()
+            for cid,target,progress,xp,money_reward,title in rows:
+                participant=conn.execute("""
+                    SELECT started_at FROM alliance_challenge_participants WHERE challenge_id=? AND user_id=?
+                """,(cid,user_id)).fetchone()
+                if challenge_event_type!="member_join" and not participant:
+                    continue
+                if participant and int(participant[0])>timestamp:
+                    continue
+                unique_types=("active_members","donation_members","shop_buyers")
+                dedupe=f"{challenge_event_type}:{user_id}" if challenge_event_type in unique_types else str(event_key)
+                inserted=conn.execute("""
+                    INSERT OR IGNORE INTO alliance_challenge_events(challenge_id,event_key,user_id,created_at)
+                    VALUES(?,?,?,?)
+                """,(cid,dedupe,user_id,timestamp))
+                if inserted.rowcount==0:
+                    continue
+                delta=amount if challenge_event_type in ("treasury_amount","shop_quantity") else 1
+                new_progress=min(int(target),int(progress)+delta)
+                if participant:
+                    conn.execute("UPDATE alliance_challenge_participants SET contribution=contribution+? WHERE challenge_id=? AND user_id=?",(delta,cid,user_id))
+                conn.execute("UPDATE alliance_challenges SET progress=? WHERE id=? AND status='active'",(new_progress,cid))
+                if new_progress>=int(target):
+                    changed=conn.execute("UPDATE alliance_challenges SET status='completed',completed_at=? WHERE id=? AND status='active'",(timestamp,cid))
+                    if changed.rowcount==1:
+                        apply_challenge_reward(conn,alliance["id"],user_id,cid,xp,money_reward,title)
+                        completed.append((cid,title,xp,money_reward))
+        conn.commit()
+    except Exception as error:
+        conn.rollback(); print(f"Alliance Challenge Event Error: {error}")
+    finally:
+        conn.close()
+
+    for title in failed:
+        notify_members(alliance["id"],f"❌ چالش ساعتی ناموفق شد.\n\n{title}\nشرط چالش نقض شد؛ پاداشی تعلق نگرفت.")
+    for cid,title,xp,money_reward in completed:
+        notify_members(alliance["id"],f"🏆 چالش اتحاد کامل شد!\n\n{title}\n✨ پاداش اتحاد: {money(xp)} XP\n💰 پاداش به خزانه اتحاد اضافه شد: {money(money_reward)}")
+        if event_type!="challenge_completed":
+            record_challenge_event(user_id,"challenge_completed",f"completed:{cid}")
+
+def show_challenges(chat_id,user_id,message_id,period=None):
+    alliance=get_user_alliance(user_id)
+    if not alliance:
+        edit_or_send(chat_id,message_id,"شما عضو هیچ اتحادی نیستید.",inline([[btn("بازگشت","alliance")]]))
+        return
+    if period is None:
+        body=(f"🏆 چالش‌های اتحاد «{alliance['name']}»\n\n"
+              f"⭐ سطح اتحاد: {alliance['level']} | ✨ XP: {money(alliance['xp'])}\n"
+              "نوع چالش را انتخاب کنید:")
+        rows=[
+            [btn("📅 چالش‌های روزانه","alliance_challenges_daily")],
+            [btn("🗓 چالش‌های هفتگی","alliance_challenges_weekly")],
+            [btn("⏱ چالش‌های ساعتی (شروع فقط با رهبر)","alliance_challenges_hourly")],
+            [btn("🔙 بازگشت","alliance_my")],
+        ]
+        edit_or_send(chat_id,message_id,body,inline(rows))
+        return
+    challenges=current_challenges(alliance["id"],period)
+    period_names={"daily":"روزانه","weekly":"هفتگی","hourly":"ساعتی"}
+    lines=[f"🏆 چالش‌های {period_names.get(period,'اتحاد')} «{alliance['name']}»",
+           f"⭐ سطح اتحاد: {alliance['level']} | ✨ XP: {money(alliance['xp'])}",""]
+    rows=[]
+    for item in challenges:
+        status={"active":"🟢 آماده شروع","running":"⏳ در حال اجرا","completed":"✅ تکمیل‌شده","failed":"❌ ناموفق"}.get(item["status"],item["status"])
+        lines.extend([f"{status} — {item['title']}",
+                      f"پیشرفت: {money(item['progress'])} از {money(item['target'])}",
+                      f"پاداش: {money(item['xp_reward'])} XP + {money(item['money_reward'])} به خزانه",""])
+        rows.append([btn("مشاهده و شروع",f"alliance_challenge_{item['id']}")])
+    if not challenges: lines.append("چالشی برای این بازه وجود ندارد.")
+    rows.extend([[btn("🔙 انتخاب نوع چالش","alliance_challenges")],[btn("بازگشت به اتحاد","alliance_my")]])
+    edit_or_send(chat_id,message_id,"\n".join(lines),inline(rows))
+
+def show_challenge_detail(chat_id,user_id,message_id,challenge_id):
+    alliance=get_user_alliance(user_id)
+    if not alliance: return
+    challenge=next((x for x in current_challenges(alliance["id"]) if x["id"]==challenge_id),None)
+    if not challenge:
+        edit_or_send(chat_id,message_id,"این چالش دیگر فعال نیست.",inline([[btn("چالش‌ها","alliance_challenges")]]))
+        return
+    participant=challenge_participant(challenge_id,user_id)
+    conn=database.get_connection()
+    try:
+        people=conn.execute("SELECT user_id,contribution FROM alliance_challenge_participants WHERE challenge_id=? ORDER BY contribution DESC",(challenge_id,)).fetchall()
+    finally:
+        conn.close()
+    names={"daily":"روزانه","weekly":"هفتگی","hourly":"ساعتی"}
+    lines=[f"🏆 {challenge['title']}",f"نوع: {names.get(challenge['period'],challenge['period'])}","",
+           challenge["description"],"",
+           f"📊 پیشرفت اتحاد: {money(challenge['progress'])} از {money(challenge['target'])}",
+           f"✨ پاداش XP اتحاد: {money(challenge['xp_reward'])}",
+           f"💰 پاداش خزانه: {money(challenge['money_reward'])}",
+           f"👥 شرکت‌کنندگان: {len(people)} نفر"]
+    if challenge["period"]=="hourly":
+        lines.append(f"⏱ مدت چالش: {max(1,int(challenge.get('duration_seconds') or 0)//60)} دقیقه")
+        if challenge["status"]=="running" and challenge.get("expires_at"):
+            remain=max(0,int(challenge["expires_at"])-now())
+            hours,rem=divmod(remain,3600); minutes,seconds=divmod(rem,60)
+            lines.append(f"⌛ زمان باقی‌مانده: {hours} ساعت و {minutes} دقیقه و {seconds} ثانیه")
+        if challenge["status"]=="active":
+            lines.append("👑 شروع این چالش فقط با رهبر اتحاد امکان‌پذیر است.")
+    for member_id,contribution in people[:10]:
+        lines.append(f"• {user_label(member_id)}: {money(contribution)}")
+    rows=[]
+    if challenge["status"]=="completed":
+        lines.append("\n✅ این چالش با موفقیت تکمیل شده است.")
+    elif challenge["status"]=="failed":
+        lines.append("\n❌ این چالش ناموفق شد و پاداشی دریافت نکرد.")
+    elif challenge["status"]=="running":
+        lines.append("\n⏳ چالش در حال اجراست.")
+    elif participant:
+        lines.append(f"\n🟢 شما این چالش را شروع کرده‌اید؛ مشارکت شما: {money(participant[1])}")
+    else:
+        label="▶️ شروع چالش (فقط رهبر)" if challenge["period"]=="hourly" else "▶️ شروع چالش"
+        rows.append([btn(label,f"alliance_ch_start_{challenge_id}")])
+    rows.append([btn("🔙 بازگشت به چالش‌ها",f"alliance_challenges_{challenge['period']}")])
+    edit_or_send(chat_id,message_id,"\n".join(lines),inline(rows))
 
 def list_alliances(page=0, per_page=6):
     conn=database.get_connection()
@@ -1881,6 +1977,9 @@ def handle_update(update):
         return
     if data == "alliance_challenges_weekly":
         show_challenges(chat_id, user_id, message_id, "weekly")
+        return
+    if data == "alliance_challenges_hourly":
+        show_challenges(chat_id, user_id, message_id, "hourly")
         return
     if data.startswith("alliance_ch_start_"):
         challenge_id = safe_int(data[len("alliance_ch_start_"):])
