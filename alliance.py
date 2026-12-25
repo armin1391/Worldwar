@@ -735,17 +735,22 @@ def show_challenges(chat_id,user_id,message_id,period=None):
     rows=[]
     for item in challenges:
         status={"active":"🟢 آماده شروع","running":"⏳ در حال اجرا","completed":"✅ تکمیل‌شده","failed":"❌ ناموفق"}.get(item["status"],item["status"])
-        lines.extend([f"{status} — {item['title']}",
-                      f"پیشرفت: {money(item['progress'])} از {money(item['target'])}",
+        if item["period"]=="hourly" and item["event_type"] in ("no_country_destroy","no_attack"):
+            progress_line=f"مدت چالش: {max(1,int(item.get('duration_seconds') or 0)//60)} دقیقه"
+        else:
+            progress_line=f"پیشرفت: {money(item['progress'])} از {money(item['target'])}"
+        lines.extend([f"{status} — {item['title']}",progress_line,
                       f"پاداش: {money(item['xp_reward'])} XP + {money(item['money_reward'])} به خزانه",""])
         rows.append([btn("مشاهده و شروع",f"alliance_challenge_{item['id']}")])
-    if not challenges: lines.append("چالشی برای این بازه وجود ندارد.")
+    if not challenges:
+        lines.append("چالشی برای این بازه وجود ندارد.")
     rows.extend([[btn("🔙 انتخاب نوع چالش","alliance_challenges")],[btn("بازگشت به اتحاد","alliance_my")]])
     edit_or_send(chat_id,message_id,"\n".join(lines),inline(rows))
 
 def show_challenge_detail(chat_id,user_id,message_id,challenge_id):
     alliance=get_user_alliance(user_id)
-    if not alliance: return
+    if not alliance:
+        return
     challenge=next((x for x in current_challenges(alliance["id"]) if x["id"]==challenge_id),None)
     if not challenge:
         edit_or_send(chat_id,message_id,"این چالش دیگر فعال نیست.",inline([[btn("چالش‌ها","alliance_challenges")]]))
@@ -757,17 +762,20 @@ def show_challenge_detail(chat_id,user_id,message_id,challenge_id):
     finally:
         conn.close()
     names={"daily":"روزانه","weekly":"هفتگی","hourly":"ساعتی"}
+    if challenge["period"]=="hourly" and challenge["event_type"] in ("no_country_destroy","no_attack"):
+        progress_line=f"⏱ مدت چالش: {max(1,int(challenge.get('duration_seconds') or 0)//60)} دقیقه"
+    else:
+        progress_line=f"📊 پیشرفت اتحاد: {money(challenge['progress'])} از {money(challenge['target'])}"
     lines=[f"🏆 {challenge['title']}",f"نوع: {names.get(challenge['period'],challenge['period'])}","",
-           challenge["description"],"",
-           f"📊 پیشرفت اتحاد: {money(challenge['progress'])} از {money(challenge['target'])}",
+           challenge["description"],"",progress_line,
            f"✨ پاداش XP اتحاد: {money(challenge['xp_reward'])}",
            f"💰 پاداش خزانه: {money(challenge['money_reward'])}",
            f"👥 شرکت‌کنندگان: {len(people)} نفر"]
     if challenge["period"]=="hourly":
-        lines.append(f"⏱ مدت چالش: {max(1,int(challenge.get('duration_seconds') or 0)//60)} دقیقه")
         if challenge["status"]=="running" and challenge.get("expires_at"):
             remain=max(0,int(challenge["expires_at"])-now())
-            hours,rem=divmod(remain,3600); minutes,seconds=divmod(rem,60)
+            hours,rem=divmod(remain,3600)
+            minutes,seconds=divmod(rem,60)
             lines.append(f"⌛ زمان باقی‌مانده: {hours} ساعت و {minutes} دقیقه و {seconds} ثانیه")
         if challenge["status"]=="active":
             lines.append("👑 شروع این چالش فقط با رهبر اتحاد امکان‌پذیر است.")
