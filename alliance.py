@@ -1796,7 +1796,7 @@ def change_role(leader_id, target_id, role):
 
 def kick_member(actor_id, target_id, reason):
     alliance = get_user_alliance(actor_id)
-    if not alliance or alliance["role"] not in ("leader", "deputy", "admin"):
+    if not alliance or not can_manage(actor_id):
         return False, "شما اجازه اخراج عضو را ندارید."
     if target_id == alliance["leader_id"] or target_id == actor_id:
         return False, "این عضو قابل اخراج نیست."
@@ -1857,7 +1857,7 @@ def donate_to_treasury(user_id, amount):
 
 def payout_from_treasury(actor_id, target_id, amount, all_members=False):
     alliance = get_user_alliance(actor_id)
-    if not alliance or alliance["role"] not in ("leader", "deputy", "admin"):
+    if not alliance or not can_manage(actor_id):
         return False, "فقط مالک یا نایب‌سالار می‌تواند از خزانه پرداخت کند."
     if amount <= 0:
         return False, "مبلغ باید بیشتر از صفر باشد."
@@ -1909,7 +1909,7 @@ def buy_alliance_item(user_id,item_id,quantity):
     if quantity<=0 or quantity>100000:
         return False,"تعداد واردشده معتبر نیست."
     alliance=get_user_alliance(user_id)
-    if not alliance or alliance["role"] not in ("leader","deputy","admin"):
+    if not alliance or not can_manage(user_id):
         return False,"فقط مالک یا نایب‌سالار می‌تواند از خزانه خرید کند."
     item=safe_shop_item(item_id)
     if not item:
@@ -1945,7 +1945,7 @@ def buy_alliance_item(user_id,item_id,quantity):
 
 def distribute_items(actor_id, item_id, quantity, target_id=None):
     alliance = get_user_alliance(actor_id)
-    if not alliance or alliance["role"] not in ("leader", "deputy", "admin"):
+    if not alliance or not can_manage(actor_id):
         return False, "فقط مالک یا نایب‌سالار می‌تواند تجهیزات انبار را توزیع کند."
     if quantity <= 0:
         return False, "تعداد باید بیشتر از صفر باشد."
@@ -2002,7 +2002,7 @@ def show_treasury(chat_id, user_id, message_id):
         [btn("💸 کمک به خزانه", "alliance_donate")],
         [btn("📜 تاریخچه تراکنش‌ها", "alliance_history")],
     ]
-    if alliance["role"] in ("leader", "deputy", "admin"):
+    if can_manage(user_id):
         rows.extend([
             [btn("🎁 پرداخت به اعضا از خزانه", "alliance_payout")],
             [btn("🛒 خرید از فروشگاه بازی", "alliance_shop")],
@@ -2051,7 +2051,7 @@ def show_warehouse(chat_id, user_id, message_id):
         body = "📦 انبار اتحاد خالی است."
     else:
         body = f"📦 انبار اتحاد «{alliance['name']}»\n\n{warehouse_text(alliance['id'])}"
-    rows.append([btn("🛒 خرید از فروشگاه بازی", "alliance_shop")]) if alliance["role"] in ("leader", "deputy", "admin") else None
+    rows.append([btn("🛒 خرید از فروشگاه بازی", "alliance_shop")]) if can_manage(user_id) else None
     rows.append([btn("🔙 بازگشت", "alliance_my")])
     edit_or_send(chat_id, message_id, body, inline(rows))
 
@@ -2112,7 +2112,7 @@ def show_warehouse_item(chat_id,user_id,message_id,item_id):
 
 def show_payout_targets(chat_id, user_id, message_id):
     alliance = get_user_alliance(user_id)
-    if not alliance or alliance["role"] not in ("leader", "deputy", "admin"):
+    if not alliance or not can_manage(user_id):
         return
     rows = [[btn("👥 پرداخت به تمام اعضا", "alliance_payout_all")]]
     for member in get_members(alliance["id"]):
