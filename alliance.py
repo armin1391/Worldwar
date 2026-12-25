@@ -392,6 +392,15 @@ def warehouse(alliance_id):
     finally:
         conn.close()
 
+def safe_shop_item(item_id):
+    # فروشگاه اتحاد فقط کالاهای اقتصادی و غیررزمی را می‌پذیرد.
+    for category in ("civilian", "mines"):
+        for item in shop.SHOP_ITEMS.get(category, []):
+            if item.get("id") == item_id:
+                return item
+    return None
+
+
 def item_name(item_id):
     item = shop.find_item(item_id)
     return item.get("name", item_id) if item else str(item_id)
