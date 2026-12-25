@@ -1371,7 +1371,22 @@ def submit_alliance_creation_request(user_id, name, description):
             print(f"Alliance Admin Request Send Error [{admin_id}]: {error}")
 
     if not sent_to_admin:
+        conn = database.get_connection()
+        try:
+            conn.execute(
+                "UPDATE alliance_creation_requests SET status='delivery_failed' WHERE id=? AND status='pending'",
+                (request_id,)
+            )
+            conn.commit()
+        finally:
+            conn.close()
+        if send_message:
+            try:
+                send_message(user_id, "❌ درخواست ثبت شد، اما پیام به ادمین‌ها نرسید. لطفاً کمی بعد دوباره تلاش کنید.")
+            except Exception:
+                pass
         print(f"Alliance creation request {request_id} saved but no admin message was confirmed.")
+        return False, "ارسال درخواست به ادمین‌ها ناموفق بود؛ دوباره تلاش کنید."
     return True, request_id
 
 
@@ -1411,7 +1426,7 @@ def review_alliance_creation_request(admin_id, request_id, approve):
             "SELECT budget, country FROM users WHERE user_id=?",
             (requester_id,)
         ).fetchone()
-        if not user or not user[1]:
+        if not user or not user[1] or user[1] != country:
             conn.execute("""
                 UPDATE alliance_creation_requests
                 SET status='failed', reviewed_by=?, reviewed_at=?
