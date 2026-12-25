@@ -474,7 +474,7 @@ def is_leader(user_id):
 def can_manage(user_id):
     alliance = get_user_alliance(user_id)
     return bool(alliance and (
-        alliance["role"] in ("leader", "deputy", "admin")
+        alliance["role"] in ("leader", "deputy")
         or (alliance["role"] == "admin" and is_global_admin(user_id))
     ))
 
