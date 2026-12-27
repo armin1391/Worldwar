@@ -420,7 +420,7 @@ def handle_settings_callback(chat_id, message_id, callback_data):
         return True
     if callback_data == "settings_attack_protection_add":
         settings_pending[chat_id] = {"kind": "protected_add_id"}
-        send_message(chat_id, "🆔 شناسه عددی کاربر موردنظر را بفرست.\\nبرای لغو /cancel را بزن.")
+        send_message(chat_id, "🆔 شناسه عددی کاربر موردنظر را بفرست.\nبرای لغو /cancel را بزن.")
         return True
     if callback_data.startswith("settings_attack_protection_edit_"):
         try:
