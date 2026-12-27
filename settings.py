@@ -181,6 +181,12 @@ def _ensure_attack_protection_table():
                 updated_at INTEGER NOT NULL
             )
         """)
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS protected_attack_user_disabled (
+                user_id INTEGER PRIMARY KEY,
+                disabled_at INTEGER NOT NULL
+            )
+        """)
         conn.commit()
     finally:
         conn.close()
@@ -209,6 +215,11 @@ def get_protected_attack_users():
     _ensure_attack_protection_table()
     conn = database.get_connection()
     try:
+        disabled_rows = conn.execute(
+            "SELECT user_id FROM protected_attack_user_disabled"
+        ).fetchall()
+        disabled_ids = {int(row[0]) for row in disabled_rows}
+        result = {user_id: message for user_id, message in result.items() if user_id not in disabled_ids}
         rows = conn.execute(
             "SELECT user_id, message FROM protected_attack_users"
         ).fetchall()
@@ -226,6 +237,7 @@ def set_protected_attack_user(user_id, message):
     _ensure_attack_protection_table()
     conn = database.get_connection()
     try:
+        conn.execute("DELETE FROM protected_attack_user_disabled WHERE user_id = ?", (user_id,))
         conn.execute(
             "INSERT OR REPLACE INTO protected_attack_users(user_id, message, updated_at) VALUES (?, ?, ?)",
             (user_id, message[:3500], int(time.time()))
@@ -239,9 +251,14 @@ def remove_protected_attack_user(user_id):
     _ensure_attack_protection_table()
     conn = database.get_connection()
     try:
+        target_id = int(user_id)
         cur = conn.execute(
             "DELETE FROM protected_attack_users WHERE user_id = ?",
-            (int(user_id),)
+            (target_id,)
+        )
+        conn.execute(
+            "INSERT OR REPLACE INTO protected_attack_user_disabled(user_id, disabled_at) VALUES (?, ?)",
+            (target_id, int(time.time()))
         )
         conn.commit()
         return cur.rowcount > 0
