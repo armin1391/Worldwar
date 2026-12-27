@@ -312,6 +312,22 @@ def _setting_value_text(key):
         return f"{value:02d}"
     return f"{value:,}"
 
+def show_attack_protection_settings(chat_id, message_id):
+    if not is_admin(chat_id):
+        return
+    protected = settings.get_protected_attack_users()
+    lines = ["🛡️ محافظت اختصاصی کشورها", "", f"تعداد کاربران: {len(protected)}", ""]
+    keyboard = [[{"text": "➕ افزودن کاربر", "callback_data": "settings_attack_protection_add"}]]
+    for protected_id, custom_message in sorted(protected.items()):
+        preview = custom_message.replace("\\n", " ")[:45]
+        lines.append(f"👤 {protected_id}\n💬 {preview}")
+        keyboard.append([
+            {"text": f"✏️ پیام {protected_id}", "callback_data": f"settings_attack_protection_edit_{protected_id}"},
+            {"text": f"🗑 حذف {protected_id}", "callback_data": f"settings_attack_protection_delete_{protected_id}"}
+        ])
+    keyboard.append([{"text": "🔙 برگشت به تنظیمات جنگ", "callback_data": "settings_cat_combat"}])
+    edit_message(chat_id, message_id, "\\n".join(lines), keyboard)
+
 def show_admin_settings(chat_id, message_id):
     if not is_admin(chat_id):
         return
@@ -341,10 +357,40 @@ def show_settings_category(chat_id, message_id, category):
             keyboard.append([{"text": f"{'🟢' if enabled else '🔴'} {action} {label}", "callback_data": "settings_toggle_" + key}])
         else:
             keyboard.append([{"text": f"✏️ تغییر {label}", "callback_data": "settings_edit_" + key}])
+    if category == "combat":
+        keyboard.append([{"text": "🛡️ محافظت اختصاصی کشورها", "callback_data": "settings_attack_protection"}])
     keyboard.append([{"text": "🔙 برگشت به تنظیمات", "callback_data": "settings_home"}])
     edit_message(chat_id, message_id, "\n".join(lines), keyboard)
 
 def handle_settings_message(user_id, message):
+    pending = settings_pending.get(user_id)
+    if pending and pending.get("kind") in ("protected_add_id", "protected_add_message", "protected_edit_message"):
+        if not is_admin(user_id):
+            settings_pending.pop(user_id, None)
+            return False
+        raw = (message.get("text") or "").strip()
+        kind = pending["kind"]
+        if kind == "protected_add_id":
+            try:
+                target_id = int(raw)
+                if target_id <= 0:
+                    raise ValueError
+            except ValueError:
+                send_message(user_id, "❌ شناسه نامعتبر است. فقط عدد مثبت بفرست.")
+                return True
+            settings_pending[user_id] = {"kind": "protected_add_message", "target_id": target_id}
+            send_message(user_id, f"💬 پیام اختصاصی برای کاربر {target_id} را بفرست.")
+            return True
+        target_id = int(pending["target_id"])
+        try:
+            settings.set_protected_attack_user(target_id, raw)
+        except ValueError:
+            send_message(user_id, "❌ پیام نمی‌تواند خالی باشد. دوباره بفرست.")
+            return True
+        settings_pending.pop(user_id, None)
+        send_message(user_id, f"✅ محافظت اختصاصی برای کاربر {target_id} ذخیره شد.")
+        return True
+
     pending = settings_pending.get(user_id)
     if not pending:
         return False
@@ -368,6 +414,30 @@ def handle_settings_message(user_id, message):
 def handle_settings_callback(chat_id, message_id, callback_data):
     if not is_admin(chat_id):
         return False
+    if callback_data == "settings_attack_protection":
+        settings_pending.pop(chat_id, None)
+        show_attack_protection_settings(chat_id, message_id)
+        return True
+    if callback_data == "settings_attack_protection_add":
+        settings_pending[chat_id] = {"kind": "protected_add_id"}
+        send_message(chat_id, "🆔 شناسه عددی کاربر موردنظر را بفرست.\\nبرای لغو /cancel را بزن.")
+        return True
+    if callback_data.startswith("settings_attack_protection_edit_"):
+        try:
+            target_id = int(callback_data.rsplit("_", 1)[1])
+        except ValueError:
+            return True
+        settings_pending[chat_id] = {"kind": "protected_edit_message", "target_id": target_id}
+        send_message(chat_id, f"💬 پیام جدید برای کاربر {target_id} را بفرست.")
+        return True
+    if callback_data.startswith("settings_attack_protection_delete_"):
+        try:
+            target_id = int(callback_data.rsplit("_", 1)[1])
+            settings.remove_protected_attack_user(target_id)
+        except (ValueError, TypeError):
+            pass
+        show_attack_protection_settings(chat_id, message_id)
+        return True
     if callback_data == "settings_home":
         settings_pending.pop(chat_id, None)
         show_admin_settings(chat_id, message_id)
