@@ -165,3 +165,86 @@ def is_enabled(key):
 
 def all_values():
     return {key: get(key) for key in DEFAULTS}
+
+# ==============================
+# کشورهای دارای محافظت اختصاصی حمله
+# ==============================
+
+def _ensure_attack_protection_table():
+    _ensure_table()
+    conn = database.get_connection()
+    try:
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS protected_attack_users (
+                user_id INTEGER PRIMARY KEY,
+                message TEXT NOT NULL,
+                updated_at INTEGER NOT NULL
+            )
+        """)
+        conn.commit()
+    finally:
+        conn.close()
+
+def get_protected_attack_users():
+    """ترکیب تنظیمات محلی config.py با فهرست قابل مدیریت از پنل."""
+    import config
+    configured = getattr(config, "PROTECTED_ATTACK_USERS", {}) or {}
+    result = {}
+    if isinstance(configured, dict):
+        for raw_id, message in configured.items():
+            try:
+                user_id = int(raw_id)
+            except (TypeError, ValueError):
+                continue
+            if user_id > 0:
+                result[user_id] = str(message or "شما نمی‌توانید به این کشور حمله کنید.")
+    elif isinstance(configured, (list, tuple, set)):
+        for raw_id in configured:
+            try:
+                user_id = int(raw_id)
+            except (TypeError, ValueError):
+                continue
+            if user_id > 0:
+                result[user_id] = "شما نمی‌توانید به این کشور حمله کنید."
+    _ensure_attack_protection_table()
+    conn = database.get_connection()
+    try:
+        rows = conn.execute(
+            "SELECT user_id, message FROM protected_attack_users"
+        ).fetchall()
+        for user_id, message in rows:
+            result[int(user_id)] = str(message)
+    finally:
+        conn.close()
+    return result
+
+def set_protected_attack_user(user_id, message):
+    user_id = int(user_id)
+    message = str(message or "").strip()
+    if user_id <= 0 or not message:
+        raise ValueError("شناسه و پیام معتبر الزامی است.")
+    _ensure_attack_protection_table()
+    conn = database.get_connection()
+    try:
+        conn.execute(
+            "INSERT OR REPLACE INTO protected_attack_users(user_id, message, updated_at) VALUES (?, ?, ?)",
+            (user_id, message[:3500], int(time.time()))
+        )
+        conn.commit()
+    finally:
+        conn.close()
+    return True
+
+def remove_protected_attack_user(user_id):
+    _ensure_attack_protection_table()
+    conn = database.get_connection()
+    try:
+        cur = conn.execute(
+            "DELETE FROM protected_attack_users WHERE user_id = ?",
+            (int(user_id),)
+        )
+        conn.commit()
+        return cur.rowcount > 0
+    finally:
+        conn.close()
+
