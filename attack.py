@@ -444,6 +444,14 @@ def get_alliance_attack_exclusions(attacker_id):
         connection.close()
 
 
+def get_protected_attack_message(defender_id):
+    """پیام اختصاصی کشورهایی که مالکشان در فهرست محافظت است."""
+    try:
+        return settings.get_protected_attack_users().get(int(defender_id))
+    except Exception as error:
+        print(f"Protected Attack Users Error: {error}")
+        return None
+
 def get_attack_targets(attacker_id):
     selected_countries = database.get_selected_countries()
     attacker = database.get_user(attacker_id)
@@ -711,6 +719,12 @@ def handle_update(update):
 
         # فقط وقتی منتظر درصد دلخواه هستیم
         if session.get("waiting_percent"):
+
+            protected_message = get_protected_attack_message(session.get("defender_id"))
+            if protected_message is not None:
+                send_message(chat_id, protected_message)
+                attack_sessions.pop(user_id, None)
+                return
 
             try:
                 percent = int(text)
@@ -1014,6 +1028,12 @@ def handle_update(update):
         if session is None:
             return
 
+        protected_message = get_protected_attack_message(session.get("defender_id"))
+        if protected_message is not None:
+            edit_message(chat_id, message_id, protected_message)
+            attack_sessions.pop(user_id, None)
+            return
+
         try:
 
             percent = int(
@@ -1148,6 +1168,12 @@ def handle_update(update):
             return
 
         defender_id = session["defender_id"]
+
+        protected_message = get_protected_attack_message(defender_id)
+        if protected_message is not None:
+            edit_message(chat_id, message_id, protected_message)
+            attack_sessions.pop(user_id, None)
+            return
 
         defender = database.get_user(
             defender_id
