@@ -964,7 +964,8 @@ def get_selected_countries():
     cursor = connection.cursor()
 
     cursor.execute("""
-        SELECT user_id, country, country_selected_at
+        SELECT user_id, country,
+               COALESCE(NULLIF(country_selected_at, 0), created_at) AS country_selected_at
         FROM users
         WHERE country IS NOT NULL
         ORDER BY country

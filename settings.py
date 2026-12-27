@@ -12,6 +12,8 @@ _table_ready = False
 DEFAULTS = {
     "war_enabled": True,
     "new_country_protection_enabled": True,
+    "alliance_member_protection_enabled": True,
+    "alliance_leader_protection_enabled": True,
     "attack_enabled": True,
     "attack_cooldown_minutes": 5,
     "new_country_protection_hours": 1,
@@ -41,6 +43,8 @@ DEFAULTS = {
 TOGGLES = {
     "war_enabled": "سیستم جنگ",
     "new_country_protection_enabled": "محافظت کشور تازه‌تأسیس",
+    "alliance_member_protection_enabled": "مخفی‌سازی اعضای هم‌اتحادی",
+    "alliance_leader_protection_enabled": "مخفی‌سازی رهبران اتحادها",
     "attack_enabled": "حمله نظامی",
     "trade_enabled": "سیستم تجارت",
     "export_enabled": "صادرات",
