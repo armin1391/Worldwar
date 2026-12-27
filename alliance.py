@@ -348,12 +348,33 @@ def add_tx(cur, alliance_id, user_id, tx_type, amount=0, item_id=None, quantity=
     """, (alliance_id, user_id, tx_type, amount, item_id, quantity, str(note), now()))
 
 
+def build_level_xp_requirements():
+    """نیاز XP سطوح را یک‌بار با ترتیب ثابت می‌سازد؛ در ری‌استارت تغییر نمی‌کند."""
+    rng = random.Random(27122026)
+    requirements = {1: 5_000}
+    for level in range(2, MAX_LEVEL):
+        low, high = (1_500, 2_500) if level == 2 else (1_500, 2_400)
+        increase = rng.randint(low, high)
+        while increase % 100 == 0:
+            increase = rng.randint(low, high)
+        requirements[level] = requirements[level - 1] + increase
+    return requirements
+
+
+LEVEL_XP_REQUIREMENTS = build_level_xp_requirements()
+
+
 def xp_needed_for_next_level(level):
-    level = max(1, int(level))
-    if level == 1:
-        return 10_000
-    # افزایش‌ها به‌صورت متناوب و غیررُند: ۲۶۵۰ و ۱۷۵۰ XP
-    return 2_650 if level % 2 == 0 else 1_550
+    level = max(1, min(MAX_LEVEL, int(level)))
+    return LEVEL_XP_REQUIREMENTS.get(level, 0)
+
+
+def treasury_reward_for_reached_level(level):
+    """پاداش خزانه برای رسیدن به سطح مشخص؛ از سطح ۲ با ۵۰۰ میلیون آغاز می‌شود."""
+    level = int(level)
+    if level < 2 or level > MAX_LEVEL:
+        return 0
+    return 500_000_000 + (level - 2) * 200_000_000
 
 
 def level_info(xp):
@@ -833,8 +854,40 @@ def start_challenge(user_id,challenge_id):
         conn.close()
 
 def apply_challenge_reward(cur,alliance_id,actor_id,challenge_id,xp_reward,money_reward,title):
-    cur.execute("UPDATE alliances SET xp=xp+?,treasury=treasury+? WHERE id=? AND status='active'",(int(xp_reward),int(money_reward),alliance_id))
-    add_tx(cur,alliance_id,actor_id,"challenge_reward",amount=int(money_reward),note=f"challenge_id={challenge_id};xp={int(xp_reward)};{title}")
+    row = cur.execute(
+        "SELECT xp FROM alliances WHERE id=? AND status='active'",
+        (alliance_id,)
+    ).fetchone()
+    if not row:
+        return
+
+    old_xp = max(0, int(row[0] or 0))
+    old_level = level_info(old_xp)[0]
+    new_xp = old_xp + max(0, int(xp_reward))
+    new_level = level_info(new_xp)[0]
+
+    level_rewards = [
+        (level, treasury_reward_for_reached_level(level))
+        for level in range(old_level + 1, new_level + 1)
+    ]
+    level_bonus = sum(amount for _, amount in level_rewards)
+    total_treasury_addition = int(money_reward) + level_bonus
+
+    cur.execute(
+        "UPDATE alliances SET xp=?,treasury=treasury+? WHERE id=? AND status='active'",
+        (new_xp, total_treasury_addition, alliance_id)
+    )
+    add_tx(
+        cur, alliance_id, actor_id, "challenge_reward",
+        amount=int(money_reward),
+        note=f"challenge_id={challenge_id};xp={int(xp_reward)};{title}"
+    )
+    for reached_level, amount in level_rewards:
+        add_tx(
+            cur, alliance_id, actor_id, "level_up_reward",
+            amount=amount,
+            note=f"پاداش ارتقای اتحاد به سطح {reached_level}"
+        )
 
 
 def check_timed_challenges(alliance_id=None):
@@ -2146,6 +2199,7 @@ def show_history(chat_id, user_id, message_id):
         "treasury_payout_all": "پرداخت به همه اعضا", "kick": "اخراج عضو",
         "rank_change": "تغییر رتبه", "transfer_leader": "انتقال مالکیت",
         "join": "عضویت", "leave": "خروج", "accept_request": "پذیرش درخواست",
+        "level_up_reward": "پاداش ارتقای سطح اتحاد",
     }
     lines = ["📜 تاریخچه خزانه و مدیریت", ""]
     for tx_type, amount, item_id, quantity, note, created_at in rows:

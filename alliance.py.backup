@@ -924,7 +924,7 @@ def mission_number(index):
     return persian_digits(f"{index:02d}")
 
 
-def show_challenges(chat_id, user_id, message_id, period=None):
+def show_challenges(chat_id, user_id, message_id, period=None, page=0):
     alliance = get_user_alliance(user_id)
     if not alliance:
         edit_or_send(chat_id, message_id, "شما عضو هیچ اتحادی نیستید.", inline([[btn("بازگشت", "alliance")]]))
@@ -946,16 +946,26 @@ def show_challenges(chat_id, user_id, message_id, period=None):
         return
 
     challenges = current_challenges(alliance["id"], period)
-    running = next((item for item in challenges if item["status"] == "running"), None)
+    per_page = 5
+    total_pages = max(1, (len(challenges) + per_page - 1) // per_page)
+    try:
+        page = max(0, min(int(page), total_pages - 1))
+    except (TypeError, ValueError):
+        page = 0
+
+    first_index = page * per_page
+    page_challenges = challenges[first_index:first_index + per_page]
     lines = [
         f"🏆 مأموریت‌های {challenge_period_label(period)}",
         f"اتحاد: {alliance['name']}",
+        f"📄 صفحه {persian_digits(page + 1)} از {persian_digits(total_pages)}",
         ""
     ]
     rows = []
     mission_buttons = []
 
-    for index, item in enumerate(challenges, 1):
+    for offset, item in enumerate(page_challenges):
+        index = first_index + offset + 1
         progress = min(int(item["progress"] or 0), int(item["target"] or 0))
         target = int(item["target"] or 0)
         marker = (
@@ -964,15 +974,14 @@ def show_challenges(chat_id, user_id, message_id, period=None):
             else "⚪"
         )
         lines.append(
-            f"{marker} مأموریت {mission_number(index)}  ·  "
-            f"{persian_digits(money(progress))} / {persian_digits(money(target))}"
+            f"{marker} Mission {persian_digits(index)}  ·  "
+            f"{persian_digits(money(progress))} / {persian_digits(money(target))}  ·  "
+            f"⭐ {persian_digits(money(item['xp_reward']))} XP"
         )
 
-        # همه مأموریت‌ها همیشه در همان جایگاه دیده می‌شوند.
-        # فقط مأموریت در حال اجرا آبی و موارد پایان‌یافته قرمز هستند.
         button = {
-            "text": f"مأموریت {mission_number(index)} · {persian_digits(money(item['xp_reward']))} XP",
-            "callback_data": f"alliance_challenge_{item['id']}",
+            "text": f"Mission {index} · {persian_digits(money(item['xp_reward']))} XP",
+            "callback_data": f"alliance_challenge_{item['id']}_{page}",
         }
         if item["status"] == "running":
             button["text"] = f"🔵 {button['text']}"
@@ -980,7 +989,6 @@ def show_challenges(chat_id, user_id, message_id, period=None):
         elif item["status"] in ("completed", "failed"):
             button["text"] = f"🔴 {button['text']}"
             button["style"] = "danger"
-        # وضعیت active عمداً style ندارد تا دکمه بدون رنگ باشد.
         mission_buttons.append(button)
 
     if not challenges:
@@ -989,6 +997,20 @@ def show_challenges(chat_id, user_id, message_id, period=None):
     for offset in range(0, len(mission_buttons), 3):
         rows.append(mission_buttons[offset:offset + 3])
 
+    if page > 0:
+        previous_button = btn("◀️ صفحه قبل", f"alliance_challenges_page_{period}_{page - 1}")
+    else:
+        previous_button = {"text": "◀️ صفحه قبل", "disabled": {}}
+
+    if page < total_pages - 1:
+        next_button = btn("صفحه بعد ▶️", f"alliance_challenges_page_{period}_{page + 1}")
+    else:
+        next_button = {"text": "صفحه بعد ▶️", "disabled": {}}
+
+    # نشانگر صفحه همیشه غیرفعال و بدون رنگ است؛ مشابه انتخاب کشور.
+    page_button = {"text": f"{page + 1} / {total_pages}", "disabled": {}}
+    rows.append([previous_button, page_button, next_button])
+
     rows.append([
         btn("🔙 بازه‌های مأموریت", "alliance_challenges"),
         btn("بازگشت به اتحاد", "alliance_my"),
@@ -996,7 +1018,7 @@ def show_challenges(chat_id, user_id, message_id, period=None):
     edit_or_send(chat_id, message_id, "\n".join(lines), inline(rows))
 
 
-def show_challenge_detail(chat_id, user_id, message_id, challenge_id):
+def show_challenge_detail(chat_id, user_id, message_id, challenge_id, page=0):
     alliance = get_user_alliance(user_id)
     if not alliance:
         return
@@ -1057,11 +1079,11 @@ def show_challenge_detail(chat_id, user_id, message_id, challenge_id):
         lines.append("\nیک مأموریت دیگر از این بازه در حال اجراست؛ پس از پایان آن می‌توانید این مأموریت را آغاز کنید.")
     else:
         label = "▶️ آغاز مأموریت (فقط رهبر)" if challenge["period"] == "hourly" else "▶️ آغاز مأموریت"
-        rows.append([btn(label, f"alliance_ch_start_{challenge_id}")])
+        rows.append([btn(label, f"alliance_ch_start_{challenge_id}_{challenge['period']}_{page}")])
 
     rows.append([
         btn("🔙 بازگشت",
-            f"alliance_challenges_{challenge['period']}")
+            f"alliance_challenges_page_{challenge['period']}_{page}")
     ])
     edit_or_send(chat_id, message_id, "\n".join(lines), inline(rows))
 
@@ -2678,16 +2700,43 @@ def handle_update(update):
     if data == "alliance_challenges_hourly":
         show_challenges(chat_id, user_id, message_id, "hourly")
         return
+    if data.startswith("alliance_challenges_page_"):
+        parts = data.split("_")
+        if len(parts) == 5 and parts[3] in ("daily", "weekly", "hourly"):
+            page = safe_int(parts[4])
+            if page is not None:
+                show_challenges(chat_id, user_id, message_id, parts[3], page)
+        return
     if data.startswith("alliance_ch_start_"):
-        challenge_id = safe_int(data[len("alliance_ch_start_"):])
+        parts = data[len("alliance_ch_start_"):].split("_")
+        if len(parts) == 3:
+            challenge_id = safe_int(parts[0])
+            period = parts[1] if parts[1] in ("daily", "weekly", "hourly") else "daily"
+            page = max(0, safe_int(parts[2]) or 0)
+        else:
+            challenge_id = safe_int(data[len("alliance_ch_start_"):])
+            period = "daily"
+            page = 0
         if challenge_id is not None:
             ok, result = start_challenge(user_id, challenge_id)
-            edit_or_send(chat_id, message_id, ("✅ " if ok else "❌ ") + result, inline([[btn("مشاهده مأموریت", f"alliance_challenge_{challenge_id}")], [btn("مأموریت‌ها", "alliance_challenges")]]))
+            edit_or_send(
+                chat_id, message_id, ("✅ " if ok else "❌ ") + result,
+                inline([
+                    [btn("مشاهده مأموریت", f"alliance_challenge_{challenge_id}_{page}")],
+                    [btn("مأموریت‌ها", f"alliance_challenges_page_{period}_{page}")]
+                ])
+            )
         return
     if data.startswith("alliance_challenge_"):
-        challenge_id = safe_int(data[len("alliance_challenge_"):])
+        try:
+            challenge_part, page_part = data[len("alliance_challenge_"):].rsplit("_", 1)
+            challenge_id = safe_int(challenge_part)
+            page = max(0, safe_int(page_part) or 0)
+        except ValueError:
+            challenge_id = safe_int(data[len("alliance_challenge_"):])
+            page = 0
         if challenge_id is not None:
-            show_challenge_detail(chat_id, user_id, message_id, challenge_id)
+            show_challenge_detail(chat_id, user_id, message_id, challenge_id, page)
         return
     if data == "alliance_treasury":
         show_treasury(chat_id, user_id, message_id)
