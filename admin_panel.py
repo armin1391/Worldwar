@@ -326,7 +326,7 @@ def show_attack_protection_settings(chat_id, message_id):
             {"text": f"🗑 حذف {protected_id}", "callback_data": f"settings_attack_protection_delete_{protected_id}"}
         ])
     keyboard.append([{"text": "🔙 برگشت به تنظیمات جنگ", "callback_data": "settings_cat_combat"}])
-    edit_message(chat_id, message_id, "\\n".join(lines), keyboard)
+    edit_message(chat_id, message_id, "\n".join(lines), keyboard)
 
 def show_admin_settings(chat_id, message_id):
     if not is_admin(chat_id):
