@@ -11,7 +11,6 @@ BOT_TOKEN = "685363715:D8O87IscZB0X97GWO-4kHrcNMl674pHG21c"
 # آیدی عددی ادمین‌ها
 ADMINS = [
     595450272,
-    143366576
     
 ]
 

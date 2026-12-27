@@ -13,7 +13,7 @@ import settings
 import shop
 
 TEHRAN = ZoneInfo("Asia/Tehran")
-ALLIANCE_CREATE_COST = 200_000_000_000
+ALLIANCE_CREATE_COST = 20_000_000_000
 MAX_LEVEL = 100
 MAX_CAPACITY = 30
 CANCEL_TEXTS = {"لغو", "انصراف", "cancel", "/cancel"}
