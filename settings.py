@@ -38,6 +38,8 @@ DEFAULTS = {
     "maintenance_attack_enabled": True,
     "mine_payout_hour": 0,
     "mine_payout_minute": 0,
+    "referral_inviter_reward": None,
+    "referral_invitee_reward": None,
 }
 
 TOGGLES = {
@@ -72,12 +74,16 @@ NUMERIC = {
     "new_country_protection_hours": ("محافظت کشور تازه‌تأسیس (ساعت)", 0, 720),
     "mine_payout_hour": ("ساعت واریز درآمد معادن (۰ تا ۲۳)", 0, 23),
     "mine_payout_minute": ("دقیقه واریز درآمد معادن (۰ تا ۵۹)", 0, 59),
+    "referral_inviter_reward": ("پاداش دعوت‌کننده (پول بازی)", 0, 1000000000000000),
+    "referral_invitee_reward": ("پاداش دعوت‌شده (پول بازی)", 0, 1000000000000000),
 }
 
 def _config_default(key):
     import config
     mapping = {
         "statement_auto_approve": ("AUTO_APPROVE_STATEMENTS", True),
+        "referral_inviter_reward": ("REFERRAL_INVITER_REWARD", 1000000000),
+        "referral_invitee_reward": ("REFERRAL_INVITEE_REWARD", 200000000),
     }
     name, fallback = mapping.get(key, (None, None))
     return getattr(config, name, fallback) if name else fallback

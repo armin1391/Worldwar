@@ -120,6 +120,11 @@ def show_admin_stats(chat_id, message_id):
         f"├ ۷ روز اخیر: {stats['users_7_days']:,}\n"
         f"└ ۳۰ روز اخیر: {stats['users_30_days']:,}\n\n"
 
+        "🎁 کاربران دعوت‌شده\n"
+        f"├ کاربران دعوت‌شده امروز: {stats['referred_users_today']:,}\n"
+        f"├ کاربران دعوت‌شده کل: {stats['referred_users_total']:,}\n"
+        f"└ کاربران دعوت‌شده این ماه: {stats['referred_users_month']:,}\n\n"
+
         "🌍 کشورها\n"
         f"├ کشورهای انتخاب‌شده: {stats['selected_countries']:,}\n"
         f"├ بدون کشور: {stats['users_without_country']:,}\n"
@@ -282,6 +287,7 @@ SETTINGS_CATEGORIES = {
     "world": ("🌍 امکانات جهان بازی", ["companies_enabled", "alliances_enabled", "mine_income_enabled", "reports_enabled", "mine_payout_hour", "mine_payout_minute"]),
     "alliance": ("🤝 تنظیمات اتحاد", ["alliance_member_protection_enabled", "alliance_leader_protection_enabled"]),
     "general": ("🔧 تنظیمات عمومی", ["join_required_enabled"]),
+    "referral": ("🎁 پاداش دعوت دوستان", ["referral_inviter_reward", "referral_invitee_reward"]),
     "maintenance": ("🛠 تعمیرات", [
         "maintenance_country_enabled",
         "maintenance_arms_market_enabled",

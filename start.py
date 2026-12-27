@@ -6,6 +6,8 @@ import database
 import keyboards
 import config
 import online_users
+import referrals
+import settings
 
 # ارسال پیام از bot.py
 send_message = None
@@ -486,11 +488,17 @@ def handle_update(update):
         if not chat_id:
             return
 
-        if text == "/start":
+        start_parts = text.strip().split(maxsplit=1)
+        start_command = start_parts[0].split("@")[0] if start_parts else ""
+
+        if start_command == "/start":
 
             user = database.get_or_create_user(
                 chat_id
             )
+
+            if len(start_parts) > 1 and start_parts[1].startswith("ref_"):
+                referrals.notify_inviter_joined(chat_id)
 
             if user["country"] is None:
 
@@ -549,6 +557,14 @@ def handle_update(update):
             return
 
         # =========================
+        # دعوت دوستان
+        # =========================
+
+        if data == "referral_open":
+            referrals.show_invite_page(chat_id, message_id, user_id)
+            return
+
+        # =========================
         # صفحه‌بندی انتخاب کشور
         # =========================
 
@@ -585,6 +601,9 @@ def handle_update(update):
             # =========================
 
             if result == "success":
+
+                # پاداش دعوت فقط پس از ثبت موفق کشور و به‌صورت یک‌باره پرداخت می‌شود.
+                referrals.reward_after_country_selection(user_id)
 
                 user = database.get_user(
                     user_id

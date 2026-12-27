@@ -560,6 +560,9 @@ def main_menu_keyboard(is_admin=False):
             {"text": "💎 فروشگاه ویژه", "callback_data": "paid_shop"}
         ],
         [
+            {"text": "🎁 دعوت دوستان", "callback_data": "referral_open"}
+        ],
+        [
             {"text": "🏢 شرکت‌های بین‌المللی", "callback_data": "international_companies"},
             {"text": "📦 صادرات/واردات", "callback_data": "trade"}
         ],

@@ -1,6 +1,7 @@
 import requests
 import time
 
+import config
 from config import BOT_TOKEN, API_URL
 import database
 
@@ -238,6 +239,29 @@ register_module(start)
 
 
 # =========================================================
+# Referral Rewards
+# =========================================================
+
+import referrals
+
+
+def get_bot_username():
+    result = api_request("getMe")
+    if result and result.get("ok"):
+        username = (result.get("result") or {}).get("username")
+        if username:
+            return username
+    return getattr(config, "BOT_USERNAME", "")
+
+
+referrals.setup(
+    send_message,
+    edit_message,
+    get_bot_username
+)
+
+
+# =========================================================
 # Reports
 # =========================================================
 
@@ -472,9 +496,18 @@ def save_user_info(update):
     if username:
         username = username.strip()
 
+    referrer_id = None
+    if "message" in update:
+        start_text = (update["message"].get("text") or "").strip().split()
+        if len(start_text) > 1 and start_text[0].split("@")[0] == "/start":
+            payload = start_text[1]
+            if payload.startswith("ref_") and payload[4:].isdigit():
+                referrer_id = int(payload[4:])
+
     database.touch_user(
         user_id,
-        username
+        username,
+        referrer_id
     )
 
 
@@ -570,7 +603,8 @@ def check_join_required(update):
         if chat_type != "private":
             return True
 
-        if text == "/start":
+        start_parts = text.strip().split(maxsplit=1)
+        if start_parts and start_parts[0].split("@")[0] == "/start":
 
             clear_join_cache(
                 user_id

@@ -5,6 +5,7 @@
 import os
 import sqlite3
 import time
+from datetime import datetime, timedelta, timezone
 
 from config import DATABASE_NAME
 
@@ -128,6 +129,24 @@ def init_db():
         )
     """)
 
+    # ثبت دعوت‌ها؛ هر کاربر فقط یک دعوت‌کننده و هر دعوت فقط یک پاداش
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS referral_invites (
+            invitee_id INTEGER PRIMARY KEY,
+            inviter_id INTEGER NOT NULL,
+            status TEXT NOT NULL DEFAULT 'pending',
+            created_at INTEGER NOT NULL,
+            notified_at INTEGER,
+            rewarded_at INTEGER,
+            inviter_reward INTEGER NOT NULL DEFAULT 0,
+            invitee_reward INTEGER NOT NULL DEFAULT 0
+        )
+    """)
+    cursor.execute("""
+        CREATE INDEX IF NOT EXISTS idx_referral_inviter
+        ON referral_invites(inviter_id, status)
+    """)
+
     connection.commit()
     connection.close()
 
@@ -228,17 +247,38 @@ def update_last_active(user_id):
 # ثبت/بروزرسانی کاربر در یک اتصال
 # =========================
 
-def touch_user(user_id, username=None):
+def touch_user(user_id, username=None, referrer_id=None):
     connection = get_connection()
     cursor = connection.cursor()
     now = int(time.time())
 
     try:
+        cursor.execute("BEGIN IMMEDIATE")
         cursor.execute("""
             INSERT OR IGNORE INTO users
             (user_id, country, budget, hp, created_at, last_active_at)
             VALUES (?, NULL, 200000000, 100, ?, ?)
         """, (user_id, now, now))
+        is_new_user = cursor.rowcount == 1
+
+        # فقط در اولین ساخته‌شدن حساب، دعوت‌کننده ثبت می‌شود.
+        if is_new_user and referrer_id is not None and referrer_id != user_id:
+            cursor.execute(
+                "SELECT user_id FROM users WHERE user_id = ?",
+                (referrer_id,)
+            )
+            inviter_exists = cursor.fetchone() is not None
+            cursor.execute(
+                "SELECT user_id FROM banned_users WHERE user_id = ?",
+                (referrer_id,)
+            )
+            inviter_banned = cursor.fetchone() is not None
+            if inviter_exists and not inviter_banned:
+                cursor.execute("""
+                    INSERT OR IGNORE INTO referral_invites
+                    (invitee_id, inviter_id, status, created_at)
+                    VALUES (?, ?, 'pending', ?)
+                """, (user_id, referrer_id, now))
 
         cursor.execute("""
             UPDATE users
@@ -247,11 +287,132 @@ def touch_user(user_id, username=None):
         """, (username, now, user_id))
 
         connection.commit()
+        return is_new_user
 
     except Exception:
         connection.rollback()
         raise
 
+    finally:
+        connection.close()
+
+
+def mark_referral_notified(invitee_id):
+    """فقط یک بار اجازه ارسال پیام ورود کاربر دعوت‌شده را می‌دهد."""
+    connection = get_connection()
+    cursor = connection.cursor()
+    try:
+        cursor.execute("BEGIN IMMEDIATE")
+        cursor.execute("""
+            SELECT inviter_id
+            FROM referral_invites
+            WHERE invitee_id = ?
+              AND status = 'pending'
+              AND notified_at IS NULL
+        """, (invitee_id,))
+        row = cursor.fetchone()
+        if row is None:
+            connection.commit()
+            return None
+
+        cursor.execute("""
+            UPDATE referral_invites
+            SET notified_at = ?
+            WHERE invitee_id = ?
+              AND status = 'pending'
+              AND notified_at IS NULL
+        """, (int(time.time()), invitee_id))
+        if cursor.rowcount != 1:
+            connection.rollback()
+            return None
+
+        connection.commit()
+        return row[0]
+    except Exception as error:
+        connection.rollback()
+        print(f"Referral Notify Error: {error}")
+        return None
+    finally:
+        connection.close()
+
+
+def complete_referral(invitee_id, inviter_amount, invitee_amount):
+    """واریز اتمیک دو پاداش؛ اجرای مجدد هیچ پرداخت تکراری ایجاد نمی‌کند."""
+    inviter_amount = max(0, int(inviter_amount))
+    invitee_amount = max(0, int(invitee_amount))
+    connection = get_connection()
+    cursor = connection.cursor()
+    try:
+        cursor.execute("BEGIN IMMEDIATE")
+        cursor.execute("""
+            SELECT r.inviter_id, u.country
+            FROM referral_invites AS r
+            JOIN users AS u ON u.user_id = r.invitee_id
+            WHERE r.invitee_id = ?
+              AND r.status = 'pending'
+        """, (invitee_id,))
+        row = cursor.fetchone()
+        if row is None or not row[1]:
+            connection.commit()
+            return None
+
+        inviter_id = row[0]
+        # استفاده از همان هسته افزایش بودجه که سیستم عادی بازی استفاده می‌کند.
+        if not _add_budget_with_cursor(cursor, invitee_id, invitee_amount):
+            connection.rollback()
+            return None
+
+        if not _add_budget_with_cursor(cursor, inviter_id, inviter_amount):
+            connection.rollback()
+            return None
+
+        now = int(time.time())
+        cursor.execute("""
+            UPDATE referral_invites
+            SET status = 'rewarded',
+                rewarded_at = ?,
+                inviter_reward = ?,
+                invitee_reward = ?
+            WHERE invitee_id = ?
+              AND status = 'pending'
+        """, (now, inviter_amount, invitee_amount, invitee_id))
+        if cursor.rowcount != 1:
+            connection.rollback()
+            return None
+
+        connection.commit()
+        return {
+            "inviter_id": inviter_id,
+            "invitee_id": invitee_id,
+            "inviter_amount": inviter_amount,
+            "invitee_amount": invitee_amount
+        }
+    except Exception as error:
+        connection.rollback()
+        print(f"Referral Reward Error: {error}")
+        return None
+    finally:
+        connection.close()
+
+
+def get_referral_stats(inviter_id):
+    connection = get_connection()
+    cursor = connection.cursor()
+    try:
+        cursor.execute("""
+            SELECT
+                COUNT(CASE WHEN status = 'rewarded' THEN 1 END),
+                COUNT(CASE WHEN status = 'pending' THEN 1 END),
+                COALESCE(SUM(inviter_reward), 0)
+            FROM referral_invites
+            WHERE inviter_id = ?
+        """, (inviter_id,))
+        row = cursor.fetchone() or (0, 0, 0)
+        return {
+            "successful": int(row[0] or 0),
+            "pending": int(row[1] or 0),
+            "earned": int(row[2] or 0)
+        }
     finally:
         connection.close()
 
@@ -404,6 +565,36 @@ def get_bot_stats():
 
     active_7_days = cursor.fetchone()[0]
 
+    # آمار دعوت‌ها بر اساس روز و ماه تقویمی ایران
+    iran_tz = timezone(timedelta(hours=3, minutes=30))
+    iran_now = datetime.fromtimestamp(now, iran_tz)
+    referral_today_start = int(
+        iran_now.replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
+    )
+    referral_month_start = int(
+        iran_now.replace(day=1, hour=0, minute=0, second=0, microsecond=0).timestamp()
+    )
+
+    cursor.execute("""
+        SELECT COUNT(*)
+        FROM referral_invites
+    """)
+    referred_users_total = cursor.fetchone()[0]
+
+    cursor.execute("""
+        SELECT COUNT(*)
+        FROM referral_invites
+        WHERE created_at >= ?
+    """, (referral_today_start,))
+    referred_users_today = cursor.fetchone()[0]
+
+    cursor.execute("""
+        SELECT COUNT(*)
+        FROM referral_invites
+        WHERE created_at >= ?
+    """, (referral_month_start,))
+    referred_users_month = cursor.fetchone()[0]
+
     connection.close()
 
     return {
@@ -415,7 +606,10 @@ def get_bot_stats():
         "users_without_country": users_without_country,
         "countries_selected_24h": countries_selected_24h,
         "active_today": active_today,
-        "active_7_days": active_7_days
+        "active_7_days": active_7_days,
+        "referred_users_today": referred_users_today,
+        "referred_users_total": referred_users_total,
+        "referred_users_month": referred_users_month
     }
 
 
@@ -773,6 +967,18 @@ def update_budget(user_id, budget):
 # افزایش بودجه
 # =========================
 
+def _add_budget_with_cursor(cursor, user_id, amount):
+    """هسته مشترک افزایش بودجه؛ برای پرداخت‌های اتمیک چندمرحله‌ای."""
+    if amount < 0:
+        return False
+    cursor.execute("""
+        UPDATE users
+        SET budget = budget + ?
+        WHERE user_id = ?
+    """, (amount, user_id))
+    return cursor.rowcount > 0
+
+
 def add_budget(user_id, amount):
     if amount <= 0:
         return False
@@ -780,18 +986,15 @@ def add_budget(user_id, amount):
     connection = get_connection()
     cursor = connection.cursor()
 
-    cursor.execute("""
-        UPDATE users
-        SET budget = budget + ?
-        WHERE user_id = ?
-    """, (amount, user_id))
-
-    success = cursor.rowcount > 0
-
-    connection.commit()
-    connection.close()
-
-    return success
+    try:
+        success = _add_budget_with_cursor(cursor, user_id, amount)
+        connection.commit()
+        return success
+    except Exception:
+        connection.rollback()
+        raise
+    finally:
+        connection.close()
 
 
 # =========================

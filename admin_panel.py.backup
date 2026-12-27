@@ -276,11 +276,24 @@ def show_admin_admins(chat_id, message_id):
 # ==============================
 
 SETTINGS_CATEGORIES = {
-    "combat": ("⚔️ تنظیمات جنگ", ["war_enabled", "attack_enabled", "attack_cooldown_minutes", "new_country_protection_hours"]),
+    "combat": ("⚔️ تنظیمات جنگ", ["war_enabled", "new_country_protection_enabled", "attack_enabled", "attack_cooldown_minutes", "new_country_protection_hours"]),
     "trade": ("📦 تنظیمات تجارت", ["trade_enabled", "export_enabled", "import_enabled"]),
     "statement": ("📢 تنظیمات بیانیه", ["statement_enabled", "statement_auto_approve"]),
     "world": ("🌍 امکانات جهان بازی", ["companies_enabled", "alliances_enabled", "mine_income_enabled", "reports_enabled", "mine_payout_hour", "mine_payout_minute"]),
-    "general": ("🔧 تنظیمات عمومی", ["join_required_enabled"])
+    "alliance": ("🤝 تنظیمات اتحاد", ["alliance_member_protection_enabled", "alliance_leader_protection_enabled"]),
+    "general": ("🔧 تنظیمات عمومی", ["join_required_enabled"]),
+    "referral": ("🎁 پاداش دعوت دوستان", ["referral_inviter_reward", "referral_invitee_reward"]),
+    "maintenance": ("🛠 تعمیرات", [
+        "maintenance_country_enabled",
+        "maintenance_arms_market_enabled",
+        "maintenance_paid_shop_enabled",
+        "maintenance_companies_enabled",
+        "maintenance_trade_enabled",
+        "maintenance_alliance_enabled",
+        "maintenance_statement_enabled",
+        "maintenance_war_rules_enabled",
+        "maintenance_attack_enabled",
+    ])
 }
 
 def _setting_label(key):

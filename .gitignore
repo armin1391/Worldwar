@@ -5,3 +5,15 @@ worldwar.db
 
 # اطلاعات خصوصی پرداخت؛ هرگز در GitHub ثبت نشود
 paid_shop_config.py
+
+# فایل تنظیمات محلی و اطلاعات محرمانه
+config.py
+
+# فایل‌های موقت و اجرایی
+__pycache__/
+*.py[cod]
+*.log
+*.pid
+*.backup
+*.backup.*
+*.local-backup
